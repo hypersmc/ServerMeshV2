@@ -1,0 +1,958 @@
+{
+  "schemaVersion" : 1,
+  "suite" : "one-world-core",
+  "suiteVersion" : "2",
+  "playerId" : "e931e754-671c-4430-9b39-560ffc94b20b",
+  "username" : "HypersMC",
+  "startedAtMillis" : 1784067228764,
+  "updatedAtMillis" : 1784067709333,
+  "completedAtMillis" : null,
+  "finished" : false,
+  "cancelled" : false,
+  "checkpointReason" : "gateway-shutdown",
+  "currentStepNumber" : 22,
+  "totalSteps" : 23,
+  "counts" : {
+    "passed" : 13,
+    "partial" : 6,
+    "failed" : 2,
+    "skipped" : 0,
+    "pending" : 2
+  },
+  "runtime" : null,
+  "steps" : [ {
+    "number" : 1,
+    "id" : "movement",
+    "title" : "Basic movement",
+    "instruction" : "Walk at least five blocks. Watch for rubber-banding, falling through chunks, or delayed terrain.",
+    "autoCheck" : "WALK_DISTANCE",
+    "forcedGameMode" : null,
+    "result" : "PASSED",
+    "note" : "walked at least 5 blocks",
+    "startedAtMillis" : 1784067228764,
+    "completedAtMillis" : 1784067230714,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 22.96116683271532,
+        "y" : 62.0,
+        "z" : 13.049436248625543,
+        "yaw" : -135.89642,
+        "pitch" : 11.699803
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=20.29 62.63 14.77 authority=overworld-main-east reason=move-accepted savedAt=1784067222764",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 27.703013829264492,
+        "y" : 62.7967356006687,
+        "z" : 12.668235690620463,
+        "yaw" : -99.596466,
+        "pitch" : 8.999808
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=23.03 62.00 12.98 authority=overworld-main-east reason=move-accepted savedAt=1784067229764",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 2,
+    "id" : "movement-actions",
+    "title" : "Sprint, jump, crouch and swim",
+    "instruction" : "Sprint, jump, crouch/stand, and swim if water is available. Confirm each behaves normally.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : null,
+    "result" : "PARTIAL",
+    "note" : "still no swim animation",
+    "startedAtMillis" : 1784067230714,
+    "completedAtMillis" : 1784067259863,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 27.703013829264492,
+        "y" : 62.7967356006687,
+        "z" : 12.668235690620463,
+        "yaw" : -99.596466,
+        "pitch" : 8.999808
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=23.03 62.00 12.98 authority=overworld-main-east reason=move-accepted savedAt=1784067229764",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 42.5897592158196,
+        "y" : 62.0,
+        "z" : 3.112044901289515,
+        "yaw" : 137.55368,
+        "pitch" : -41.550156
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=42.58 62.00 3.11 authority=overworld-main-east reason=move-accepted savedAt=1784067249863",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 3,
+    "id" : "handoff",
+    "title" : "Cross an Overworld shard boundary",
+    "instruction" : "Remain in minecraft:overworld and cross into another Overworld shard. A cross-dimension authority can no longer pass this step.",
+    "autoCheck" : "SHARD_HANDOFF",
+    "forcedGameMode" : null,
+    "result" : "PASSED",
+    "note" : "authority changed overworld-main-east -> west within minecraft:overworld",
+    "startedAtMillis" : 1784067259864,
+    "completedAtMillis" : 1784067264170,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 42.5897592158196,
+        "y" : 62.0,
+        "z" : 3.112044901289515,
+        "yaw" : 137.55368,
+        "pitch" : -41.550156
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=42.58 62.00 3.11 authority=overworld-main-east reason=move-accepted savedAt=1784067249863",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "west",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 0.4754344568779171,
+        "y" : 80.81130449836634,
+        "z" : -4.214861610711483,
+        "yaw" : 91.50374,
+        "pitch" : 19.049843
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=42.59 62.00 3.11 authority=overworld-main-east reason=move-accepted savedAt=1784067261013",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 4,
+    "id" : "survival-blocks",
+    "title" : "Survival place and break",
+    "instruction" : "The suite has set Survival. Place a block, break it normally, verify item consumption/drops and no instant break.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "survival",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067264170,
+    "completedAtMillis" : 1784067293213,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "west",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 0.4754344568779171,
+        "y" : 80.81130449836634,
+        "z" : -4.214861610711483,
+        "yaw" : 91.50374,
+        "pitch" : 19.049843
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=42.59 62.00 3.11 authority=overworld-main-east reason=move-accepted savedAt=1784067261013",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 6.850121230528835,
+        "y" : 62.0,
+        "z" : -4.298727997462251,
+        "yaw" : -90.446594,
+        "pitch" : 22.499918
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=2.32 63.75 -0.70 authority=overworld-main-east reason=move-accepted savedAt=1784067281264",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 5,
+    "id" : "creative-blocks",
+    "title" : "Creative place and break",
+    "instruction" : "The suite has set Creative. Place and instantly break blocks. Verify no survival drop/consumption behaviour.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "PARTIAL",
+    "note" : "i can \"eat\" food but it will not take an item from the stack",
+    "startedAtMillis" : 1784067293213,
+    "completedAtMillis" : 1784067339063,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 6.850121230528835,
+        "y" : 62.0,
+        "z" : -4.298727997462251,
+        "yaw" : -90.446594,
+        "pitch" : 22.499918
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=2.32 63.75 -0.70 authority=overworld-main-east reason=move-accepted savedAt=1784067281264",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 29.807887960432925,
+        "y" : 62.0,
+        "z" : -3.0816968835596117,
+        "yaw" : -83.54675,
+        "pitch" : 26.249926
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=27.66 62.00 -3.27 authority=overworld-main-east reason=move-accepted savedAt=1784067316214",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 6,
+    "id" : "adventure",
+    "title" : "Adventure restrictions",
+    "instruction" : "The suite has set Adventure. Verify ordinary blocks cannot be placed/broken, then test CanPlaceOn/CanDestroy items if available.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "adventure",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067339063,
+    "completedAtMillis" : 1784067371913,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 29.807887960432925,
+        "y" : 62.0,
+        "z" : -3.0816968835596117,
+        "yaw" : -83.54675,
+        "pitch" : 26.249926
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=27.66 62.00 -3.27 authority=overworld-main-east reason=move-accepted savedAt=1784067316214",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 25.328801128222594,
+        "y" : 62.0,
+        "z" : 10.948781491102617,
+        "yaw" : -107.997314,
+        "pitch" : 8.69998
+      },
+      "gameMode" : "adventure",
+      "persistedState" : "dimension=minecraft:overworld pos=25.34 62.00 7.89 authority=overworld-main-east reason=move-accepted savedAt=1784067361663",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 7,
+    "id" : "spectator",
+    "title" : "Spectator restrictions",
+    "instruction" : "The suite has set Spectator. Verify flight works and block/entity attack, place and break actions are denied.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "spectator",
+    "result" : "PARTIAL",
+    "note" : "cannot use teleport function in the spectator system, and floating head with nametag is still there",
+    "startedAtMillis" : 1784067371913,
+    "completedAtMillis" : 1784067409113,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 25.328801128222594,
+        "y" : 62.0,
+        "z" : 10.948781491102617,
+        "yaw" : -107.997314,
+        "pitch" : 8.69998
+      },
+      "gameMode" : "adventure",
+      "persistedState" : "dimension=minecraft:overworld pos=25.34 62.00 7.89 authority=overworld-main-east reason=move-accepted savedAt=1784067361663",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 36.528882658629726,
+        "y" : 66.48367732749358,
+        "z" : 5.078064106373932,
+        "yaw" : -142.04785,
+        "pitch" : 12.599959
+      },
+      "gameMode" : "spectator",
+      "persistedState" : "dimension=minecraft:overworld pos=36.53 63.33 5.08 authority=overworld-main-east reason=move-accepted savedAt=1784067382813",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 8,
+    "id" : "chat",
+    "title" : "Cross-shard chat",
+    "instruction" : "With another player on another shard, send chat both ways and confirm formatting/delivery once.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067409113,
+    "completedAtMillis" : 1784067426363,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 36.528882658629726,
+        "y" : 66.48367732749358,
+        "z" : 5.078064106373932,
+        "yaw" : -142.04785,
+        "pitch" : 12.599959
+      },
+      "gameMode" : "spectator",
+      "persistedState" : "dimension=minecraft:overworld pos=36.53 63.33 5.08 authority=overworld-main-east reason=move-accepted savedAt=1784067382813",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 6.1644057708631985,
+        "y" : 64.11650136792814,
+        "z" : -0.02430532924911515,
+        "yaw" : -84.89813,
+        "pitch" : 56.7
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=-9.66 81.00 -2.39 authority=west reason=move-accepted savedAt=1784067415314",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 9,
+    "id" : "commands",
+    "title" : "Vanilla/Paper command routing",
+    "instruction" : "Try a normal vanilla or Paper/plugin command through the gateway. Mark FAIL if it is unknown or never reaches authoritative Paper.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "FAILED",
+    "note" : "doesn't reach",
+    "startedAtMillis" : 1784067426363,
+    "completedAtMillis" : 1784067438913,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 6.1644057708631985,
+        "y" : 64.11650136792814,
+        "z" : -0.02430532924911515,
+        "yaw" : -84.89813,
+        "pitch" : 56.7
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=-9.66 81.00 -2.39 authority=west reason=move-accepted savedAt=1784067415314",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 31.629254892532106,
+        "y" : 64.11650136792814,
+        "z" : -1.2868573850039242,
+        "yaw" : -84.89813,
+        "pitch" : 56.7
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=23.03 64.12 -2.05 authority=overworld-main-east reason=move-accepted savedAt=1784067432563",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 10,
+    "id" : "entities",
+    "title" : "Entity visibility and attack",
+    "instruction" : "Observe a mob near/across the shard boundary, attack it, kill it, and confirm movement, damage, death and cleanup.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "survival",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067438913,
+    "completedAtMillis" : 1784067446413,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 31.629254892532106,
+        "y" : 64.11650136792814,
+        "z" : -1.2868573850039242,
+        "yaw" : -84.89813,
+        "pitch" : 56.7
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=23.03 64.12 -2.05 authority=overworld-main-east reason=move-accepted savedAt=1784067432563",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 28.86371457195407,
+        "y" : 62.0,
+        "z" : 0.9686120281342349,
+        "yaw" : 114.301636,
+        "pitch" : 10.800014
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=29.88 62.12 1.41 authority=overworld-main-east reason=move-accepted savedAt=1784067444013",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 11,
+    "id" : "items",
+    "title" : "Item drop, pickup and stack merge",
+    "instruction" : "Drop items, pick them up, and merge stacks near the boundary. Confirm no duplication or lingering fake item.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "survival",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067446413,
+    "completedAtMillis" : 1784067450164,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 28.86371457195407,
+        "y" : 62.0,
+        "z" : 0.9686120281342349,
+        "yaw" : 114.301636,
+        "pitch" : 10.800014
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=29.88 62.12 1.41 authority=overworld-main-east reason=move-accepted savedAt=1784067444013",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 18.178389008784915,
+        "y" : 62.0,
+        "z" : -3.941024878317799,
+        "yaw" : 97.50128,
+        "pitch" : 28.499994
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=29.88 62.12 1.41 authority=overworld-main-east reason=move-accepted savedAt=1784067444013",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 12,
+    "id" : "falling-blocks",
+    "title" : "Falling blocks",
+    "instruction" : "Place unsupported sand/gravel and confirm falling, landing and cross-client visibility.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067450164,
+    "completedAtMillis" : 1784067451863,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 18.178389008784915,
+        "y" : 62.0,
+        "z" : -3.941024878317799,
+        "yaw" : 97.50128,
+        "pitch" : 28.499994
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=29.88 62.12 1.41 authority=overworld-main-east reason=move-accepted savedAt=1784067444013",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 20.931125363151555,
+        "y" : 62.0,
+        "z" : -3.107489275495259,
+        "yaw" : 97.50128,
+        "pitch" : 28.499994
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=18.28 62.00 -3.93 authority=overworld-main-east reason=move-accepted savedAt=1784067450713",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 13,
+    "id" : "stateful",
+    "title" : "Stateful and multiblock blocks",
+    "instruction" : "Test door/trapdoor open-close once per click, bed halves, reload/revisit, and persistence. Use PARTIAL for double animation or another remaining defect.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "PARTIAL",
+    "note" : "stuff like furnaces does have state that marks it as \"burning somthing\" so the model updates but it doesn't do that",
+    "startedAtMillis" : 1784067451863,
+    "completedAtMillis" : 1784067485313,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 20.931125363151555,
+        "y" : 62.0,
+        "z" : -3.107489275495259,
+        "yaw" : 97.50128,
+        "pitch" : 28.499994
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=18.28 62.00 -3.93 authority=overworld-main-east reason=move-accepted savedAt=1784067450713",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 20.961691598906402,
+        "y" : 62.0,
+        "z" : 22.176621280547018,
+        "yaw" : 55.501038,
+        "pitch" : 32.54999
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=20.96 62.00 22.18 authority=overworld-main-east reason=move-accepted savedAt=1784067460713",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 14,
+    "id" : "containers",
+    "title" : "Containers and persistence",
+    "instruction" : "Use a chest/barrel, shift-click items, have two players view if possible, close/reopen and verify persistence/sync.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "PARTIAL",
+    "note" : "enderchest isn't synced between dims or shards",
+    "startedAtMillis" : 1784067485314,
+    "completedAtMillis" : 1784067553031,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 20.961691598906402,
+        "y" : 62.0,
+        "z" : 22.176621280547018,
+        "yaw" : 55.501038,
+        "pitch" : 32.54999
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=20.96 62.00 22.18 authority=overworld-main-east reason=move-accepted savedAt=1784067460713",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 19.908099679005428,
+        "y" : 63.506231046053124,
+        "z" : 18.848869820734176,
+        "yaw" : -13.05188,
+        "pitch" : 46.200005
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=18.24 70.44 0.42 authority=overworld-main-east reason=move-accepted savedAt=1784067539681",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 15,
+    "id" : "item-damage",
+    "title" : "Damaged item round-trip",
+    "instruction" : "Damage a tool first, verify its durability bar changes, then move it through player/container/workstation paths and reconnect.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "survival",
+    "result" : "FAILED",
+    "note" : "still no damage on tools",
+    "startedAtMillis" : 1784067553031,
+    "completedAtMillis" : 1784067580131,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 19.908099679005428,
+        "y" : 63.506231046053124,
+        "z" : 18.848869820734176,
+        "yaw" : -13.05188,
+        "pitch" : 46.200005
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=18.24 70.44 0.42 authority=overworld-main-east reason=move-accepted savedAt=1784067539681",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 10.336042022776281,
+        "y" : 62.0,
+        "z" : 6.555485552596092,
+        "yaw" : 1.9477539,
+        "pitch" : 25.20003
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=12.61 62.00 4.93 authority=overworld-main-east reason=move-accepted savedAt=1784067568732",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 16,
+    "id" : "workstations",
+    "title" : "Workstation sweep",
+    "instruction" : "For crafting, furnace, brewing, stonecutter, smithing and anvil: verify input consumption, visible result/progress, output pickup, close/reopen state, and no duplicate action. Use PARTIAL if only some pass.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "creative",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067580131,
+    "completedAtMillis" : 1784067587581,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 10.336042022776281,
+        "y" : 62.0,
+        "z" : 6.555485552596092,
+        "yaw" : 1.9477539,
+        "pitch" : 25.20003
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=12.61 62.00 4.93 authority=overworld-main-east reason=move-accepted savedAt=1784067568732",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 16.721353011582195,
+        "y" : 62.0,
+        "z" : 15.442433861333479,
+        "yaw" : -38.552246,
+        "pitch" : 35.70003
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=10.43 62.00 6.56 authority=overworld-main-east reason=move-accepted savedAt=1784067580331",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 17,
+    "id" : "damage",
+    "title" : "Health, food and damage",
+    "instruction" : "In Survival, take mob/fire/fall damage, test armor reduction, lower hunger, consume food, and verify health/food/stack state remain authoritative.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "survival",
+    "result" : "PARTIAL",
+    "note" : "no food consume works at all, and the food bar doesn't give health if full",
+    "startedAtMillis" : 1784067587581,
+    "completedAtMillis" : 1784067614431,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 16.721353011582195,
+        "y" : 62.0,
+        "z" : 15.442433861333479,
+        "yaw" : -38.552246,
+        "pitch" : 35.70003
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=10.43 62.00 6.56 authority=overworld-main-east reason=move-accepted savedAt=1784067580331",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 28.273291485174486,
+        "y" : 62.0,
+        "z" : 21.308638083466633,
+        "yaw" : -38.552246,
+        "pitch" : 35.70003
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=16.80 62.00 15.38 authority=overworld-main-east reason=move-accepted savedAt=1784067587731",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 18,
+    "id" : "death",
+    "title" : "Death",
+    "instruction" : "Die normally. The gateway will automatically observe the death event and advance.",
+    "autoCheck" : "DEATH",
+    "forcedGameMode" : "survival",
+    "result" : "PASSED",
+    "note" : "gateway observed PlayerDeathEvent",
+    "startedAtMillis" : 1784067614431,
+    "completedAtMillis" : 1784067625531,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 28.273291485174486,
+        "y" : 62.0,
+        "z" : 21.308638083466633,
+        "yaw" : -38.552246,
+        "pitch" : 35.70003
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=16.80 62.00 15.38 authority=overworld-main-east reason=move-accepted savedAt=1784067587731",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 25.544811677780274,
+        "y" : 62.0,
+        "z" : 5.195988088223802,
+        "yaw" : 146.09705,
+        "pitch" : 13.200019
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=25.50 62.02 5.19 authority=overworld-main-east reason=move-accepted savedAt=1784067624981",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 19,
+    "id" : "respawn",
+    "title" : "Respawn",
+    "instruction" : "Respawn after the previous death. The gateway will automatically observe the respawn event.",
+    "autoCheck" : "RESPAWN",
+    "forcedGameMode" : "survival",
+    "result" : "PASSED",
+    "note" : "gateway observed PlayerRespawnEvent",
+    "startedAtMillis" : 1784067625531,
+    "completedAtMillis" : 1784067626982,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 25.544811677780274,
+        "y" : 62.0,
+        "z" : 5.195988088223802,
+        "yaw" : 146.09705,
+        "pitch" : 13.200019
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=25.50 62.02 5.19 authority=overworld-main-east reason=move-accepted savedAt=1784067624981",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 25.544811677780274,
+        "y" : 62.0,
+        "z" : 5.195988088223802,
+        "yaw" : 146.09705,
+        "pitch" : 13.200019
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=25.50 62.02 5.19 authority=overworld-main-east reason=move-accepted savedAt=1784067624981",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 20,
+    "id" : "bed",
+    "title" : "Bed respawn",
+    "instruction" : "Set a bed spawn, die and confirm bed respawn. Then obstruct/remove the bed and confirm configured spawn fallback.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : "survival",
+    "result" : "PASSED",
+    "note" : "manual tester result",
+    "startedAtMillis" : 1784067626982,
+    "completedAtMillis" : 1784067685931,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 25.544811677780274,
+        "y" : 62.0,
+        "z" : 5.195988088223802,
+        "yaw" : 146.09705,
+        "pitch" : 13.200019
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=25.50 62.02 5.19 authority=overworld-main-east reason=move-accepted savedAt=1784067624981",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "west",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : -8.5,
+        "y" : 81.0,
+        "z" : 0.5,
+        "yaw" : 90.0,
+        "pitch" : 0.0
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=8.89 62.02 3.85 authority=overworld-main-east reason=bed-missing savedAt=1784067682731",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : { }
+  }, {
+    "number" : 21,
+    "id" : "reconnect",
+    "title" : "Reconnect persistence",
+    "instruction" : "Move to the exact location you want tested, then disconnect. The suite captures the disconnect position and validates the reconnect automatically.",
+    "autoCheck" : "RECONNECT",
+    "forcedGameMode" : null,
+    "result" : "PASSED",
+    "note" : "reconnected at saved disconnect position 7.70 73.00 5.30 delta=0.00 authority=overworld-main-east persisted=dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=first-spawn-selected savedAt=1784067694938",
+    "startedAtMillis" : 1784067685931,
+    "completedAtMillis" : 1784067694939,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "west",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : -8.5,
+        "y" : 81.0,
+        "z" : 0.5,
+        "yaw" : 90.0,
+        "pitch" : 0.0
+      },
+      "gameMode" : "survival",
+      "persistedState" : "dimension=minecraft:overworld pos=8.89 62.02 3.85 authority=overworld-main-east reason=bed-missing savedAt=1784067682731",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 7.699999988079071,
+        "y" : 73.0,
+        "z" : 5.300000011920929,
+        "yaw" : -93.749695,
+        "pitch" : 50.250065
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=first-spawn-selected savedAt=1784067694938",
+      "safeJoinStatus" : "not waiting"
+    },
+    "details" : {
+      "disconnectExpectedDimension" : "minecraft:overworld",
+      "reconnectPersistedState" : "dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=disconnect-accepted savedAt=1784067693681",
+      "lastObservation" : "disconnect observed at minecraft:overworld 7.70 73.00 5.30; persisted=dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=disconnect-accepted savedAt=1784067693681",
+      "disconnectExpectedShard" : "overworld-main-east",
+      "disconnectPersistedState" : "dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=disconnect-accepted savedAt=1784067693681",
+      "reconnectExpectedShard" : "overworld-main-east",
+      "disconnectExpectedPosition" : "7.70 73.00 5.30",
+      "reconnectExpectedDimension" : "minecraft:overworld",
+      "reconnectExpectedPosition" : "7.70 73.00 5.30"
+    }
+  }, {
+    "number" : 22,
+    "id" : "offline-join",
+    "title" : "Join while saved shard is offline/recovering",
+    "instruction" : "Stop the shard owning your position, disconnect, reconnect while it is unavailable, then start it. The suite requires observing safe hold and exact release.",
+    "autoCheck" : "SAFE_JOIN_RECOVERY",
+    "forcedGameMode" : null,
+    "result" : "PASSED",
+    "note" : "",
+    "startedAtMillis" : 1784067694939,
+    "completedAtMillis" : null,
+    "startState" : {
+      "dimension" : "minecraft:overworld",
+      "authorityShard" : "overworld-main-east",
+      "authorityDimension" : "minecraft:overworld",
+      "position" : {
+        "x" : 7.699999988079071,
+        "y" : 73.0,
+        "z" : 5.300000011920929,
+        "yaw" : -93.749695,
+        "pitch" : 50.250065
+      },
+      "gameMode" : "creative",
+      "persistedState" : "dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=first-spawn-selected savedAt=1784067694938",
+      "safeJoinStatus" : "not waiting"
+    },
+    "endState" : null,
+    "details" : { }
+  }, {
+    "number" : 23,
+    "id" : "offline-live",
+    "title" : "Shard offline and recovery while connected",
+    "instruction" : "While connected near that shard, stop/start it. Confirm movement freezes safely, stale state clears, and authority/chunks recover without duplicates.",
+    "autoCheck" : "MANUAL",
+    "forcedGameMode" : null,
+    "result" : "PASSED",
+    "note" : "",
+    "startedAtMillis" : null,
+    "completedAtMillis" : null,
+    "startState" : null,
+    "endState" : null,
+    "details" : { }
+  } ]
+}

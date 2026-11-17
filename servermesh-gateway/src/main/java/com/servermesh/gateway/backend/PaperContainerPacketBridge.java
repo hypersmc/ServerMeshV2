@@ -1,0 +1,165 @@
+package com.servermesh.gateway.backend;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import net.minestom.server.MinecraftServer;
+import net.minestom.server.network.NetworkBuffer;
+import net.minestom.server.network.packet.client.play.ClientClickWindowButtonPacket;
+import net.minestom.server.network.packet.client.play.ClientCreativeInventoryActionPacket;
+import net.minestom.server.network.packet.client.play.ClientHeldItemChangePacket;
+import net.minestom.server.network.packet.client.play.ClientClickWindowPacket;
+import net.minestom.server.network.packet.client.play.ClientCloseWindowPacket;
+import net.minestom.server.network.packet.client.play.ClientNameItemPacket;
+import net.minestom.server.network.packet.client.play.ClientPlaceRecipePacket;
+import net.minestom.server.network.packet.client.play.ClientPlayerDiggingPacket;
+import net.minestom.server.network.packet.server.play.CloseWindowPacket;
+import net.minestom.server.network.packet.server.play.HeldItemChangePacket;
+import net.minestom.server.network.packet.server.play.OpenWindowPacket;
+import net.minestom.server.network.packet.server.play.SetCursorItemPacket;
+import net.minestom.server.network.packet.server.play.SetPlayerInventorySlotPacket;
+import net.minestom.server.network.packet.server.play.SetSlotPacket;
+import net.minestom.server.network.packet.server.play.WindowItemsPacket;
+import net.minestom.server.network.packet.server.play.WindowPropertyPacket;
+import org.geysermc.mcprotocollib.protocol.codec.MinecraftPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerClosePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetContentPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetDataPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetSlotPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundOpenScreenPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundSetCursorItemPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundSetPlayerInventoryPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundSetHeldSlotPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerButtonClickPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClickPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClosePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundPlaceRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRenameItemPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundSetCreativeModeSlotPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket;
+
+import java.util.function.Function;
+
+/**
+ * Lossless wire-format conversion between the pinned Minestom and MCProtocolLib
+ * 1.21.7 packet models.
+ *
+ * Both libraries represent the same vanilla protocol but expose different Java
+ * item/component models. Re-encoding through each library's native packet codec
+ * preserves data-component patches, state IDs, cursor hashes and changed-slot
+ * hashes without maintaining a second item conversion table in ServerMesh.
+ */
+final class PaperContainerPacketBridge {
+    private PaperContainerPacketBridge() {
+    }
+
+    static OpenWindowPacket toFrontend(ClientboundOpenScreenPacket packet) {
+        return decodeFrontend(packet, OpenWindowPacket.SERIALIZER);
+    }
+
+    static WindowItemsPacket toFrontend(ClientboundContainerSetContentPacket packet) {
+        return decodeFrontend(packet, WindowItemsPacket.SERIALIZER);
+    }
+
+    static SetSlotPacket toFrontend(ClientboundContainerSetSlotPacket packet) {
+        return decodeFrontend(packet, SetSlotPacket.SERIALIZER);
+    }
+
+    static SetCursorItemPacket toFrontend(ClientboundSetCursorItemPacket packet) {
+        return decodeFrontend(packet, SetCursorItemPacket.SERIALIZER);
+    }
+
+    static SetPlayerInventorySlotPacket toFrontend(ClientboundSetPlayerInventoryPacket packet) {
+        return decodeFrontend(packet, SetPlayerInventorySlotPacket.SERIALIZER);
+    }
+
+    static WindowPropertyPacket toFrontend(ClientboundContainerSetDataPacket packet) {
+        return decodeFrontend(packet, WindowPropertyPacket.SERIALIZER);
+    }
+
+    static CloseWindowPacket toFrontend(ClientboundContainerClosePacket packet) {
+        return decodeFrontend(packet, CloseWindowPacket.SERIALIZER);
+    }
+
+    static HeldItemChangePacket toFrontend(ClientboundSetHeldSlotPacket packet) {
+        int slot = packet.getSlot();
+        if (slot < 0 || slot > 8) {
+            throw new IllegalArgumentException("invalid Paper held slot " + slot);
+        }
+        return new HeldItemChangePacket((byte) slot);
+    }
+
+    static ServerboundContainerClickPacket toBackend(ClientClickWindowPacket packet) {
+        return decodeBackend(packet, ClientClickWindowPacket.SERIALIZER, ServerboundContainerClickPacket::new);
+    }
+
+    static ServerboundContainerClosePacket toBackend(ClientCloseWindowPacket packet) {
+        return decodeBackend(packet, ClientCloseWindowPacket.SERIALIZER, ServerboundContainerClosePacket::new);
+    }
+
+    static ServerboundContainerButtonClickPacket toBackend(ClientClickWindowButtonPacket packet) {
+        return decodeBackend(packet, ClientClickWindowButtonPacket.SERIALIZER,
+                ServerboundContainerButtonClickPacket::new);
+    }
+
+    static ServerboundPlaceRecipePacket toBackend(ClientPlaceRecipePacket packet) {
+        // Minestom models the legacy window id as one byte while MCProtocolLib's
+        // 1.21.7 packet model writes the current VarInt form, so construct this
+        // packet semantically instead of using the otherwise lossless wire bridge.
+        return new ServerboundPlaceRecipePacket(
+                Byte.toUnsignedInt(packet.windowId()), packet.recipeDisplayId(), packet.makeAll());
+    }
+
+    static ServerboundRenameItemPacket toBackend(ClientNameItemPacket packet) {
+        return decodeBackend(packet, ClientNameItemPacket.SERIALIZER, ServerboundRenameItemPacket::new);
+    }
+
+    static ServerboundSetCreativeModeSlotPacket toBackend(ClientCreativeInventoryActionPacket packet) {
+        return decodeBackend(packet, ClientCreativeInventoryActionPacket.SERIALIZER,
+                ServerboundSetCreativeModeSlotPacket::new);
+    }
+
+    static ServerboundSetCarriedItemPacket toBackend(ClientHeldItemChangePacket packet) {
+        return new ServerboundSetCarriedItemPacket(packet.slot());
+    }
+
+    static ServerboundPlayerActionPacket toBackend(ClientPlayerDiggingPacket packet) {
+        return decodeBackend(packet, ClientPlayerDiggingPacket.SERIALIZER, ServerboundPlayerActionPacket::new);
+    }
+
+    private static <T> T decodeFrontend(MinecraftPacket packet, NetworkBuffer.Type<T> serializer) {
+        ByteBuf encoded = Unpooled.buffer();
+        try {
+            packet.serialize(encoded);
+            int length = encoded.readableBytes();
+            byte[] bytes = new byte[length];
+            encoded.getBytes(encoded.readerIndex(), bytes);
+            NetworkBuffer buffer = NetworkBuffer.wrap(bytes, 0, length, MinecraftServer.process());
+            T decoded = serializer.read(buffer);
+            if (buffer.readableBytes() != 0L) {
+                throw new IllegalStateException("Minestom container packet decoder left "
+                        + buffer.readableBytes() + " unread bytes for " + packet.getClass().getSimpleName());
+            }
+            return decoded;
+        } finally {
+            encoded.release();
+        }
+    }
+
+    private static <T, R> R decodeBackend(T packet,
+                                          NetworkBuffer.Type<T> serializer,
+                                          Function<ByteBuf, R> decoder) {
+        byte[] bytes = NetworkBuffer.makeArray(serializer, packet, MinecraftServer.process());
+        ByteBuf encoded = Unpooled.wrappedBuffer(bytes);
+        try {
+            R decoded = decoder.apply(encoded);
+            if (encoded.isReadable()) {
+                throw new IllegalStateException("MCProtocolLib container packet decoder left "
+                        + encoded.readableBytes() + " unread bytes for " + packet.getClass().getSimpleName());
+            }
+            return decoded;
+        } finally {
+            encoded.release();
+        }
+    }
+}

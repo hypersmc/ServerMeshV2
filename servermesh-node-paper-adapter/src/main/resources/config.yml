@@ -1,0 +1,117 @@
+# Minimal ServerMesh Paper adapter configuration.
+# Public players connect to the ServerMesh gateway; this Paper Minecraft port is private backend infrastructure.
+shardId: east
+host: 127.0.0.1
+controlPort: 25611
+world: world
+dimension: minecraft:overworld
+
+bounds:
+  minX: 0
+  maxX: 30000000
+  minZ: -30000000
+  maxZ: 30000000
+
+overlapChunks: 2
+
+# Chunk snapshot height. Use "auto" for the Paper world's real height range.
+# For modern normal worlds this resolves to -64..319. For flat tests you can set 0..96.
+snapshotMinY: auto
+snapshotMaxY: auto
+
+# If true, chunkSnapshot loads chunks synchronously when the gateway asks for them.
+loadChunksOnDemand: true
+
+# v0.2.0 real Paper player proof of concept. The Paper Minecraft port must be
+# private/firewalled and server.properties must use online-mode=false because
+# the public gateway authenticates the real client and connects here with a
+# short-lived synthetic ticket. Port 0 advertises Bukkit.getPort().
+backendPlayerSessions:
+  enabled: true
+  advertisedHost: 127.0.0.1
+  advertisedPort: 0
+  ticketTtlMillis: 10000
+  hideJoinQuitMessages: true
+  syntheticUsernamePrefix: SM
+
+# Temporary fallback used only before the v0.2.0 real backend player is verified or when
+# that private session is unavailable. It remains explicitly allowlisted because it executes
+# through a console-backed compatibility sender.
+playerCommandConsoleProxy:
+  allowedRoots:
+    - help
+    - list
+    - version
+    - ver
+    - plugins
+    - pl
+    - seed
+    - say
+    - me
+    - msg
+    - tell
+    - w
+
+# Adapter-side cache for expensive Paper chunk snapshots. Full-height chunks are heavy to scan,
+# so the first request builds a snapshot and later requests reuse it until the TTL expires or a
+# Paper block event / mesh block mutation marks that chunk dirty.
+chunkSnapshotCache:
+  enabled: true
+  ttlMillis: 30000
+  maxEntries: 768
+  buildDuringPrewarm: false
+
+# A real backend Bukkit Player now exists, but block actions still use the semantic mutation
+# endpoint in v0.2.0. Until gameplay packets move to the backend player pipeline, these mutations
+# fire ServerMeshBlockMutationEvent rather than normal BlockPlaceEvent/BlockBreakEvent.
+fireServerMeshBlockMutationEvent: true
+
+# Very small demo entity export. Native Paper entities can be streamed as semantic mesh entities.
+streamPaperEntities: true
+
+# Verbose beacon workstation trace logging. Enable only while debugging beacon packets/persistence.
+beaconWorkstationDebug: false
+
+# Verbose crafter disabled_slots block-data persistence logging. Enable only while debugging crafters.
+crafterBlockDataDebug: false
+
+# Persistent ServerMesh transport. HTTP remains enabled for chunks/mutations/debug;
+# small gameplay/control operations can now use request/reply on this connection.
+persistentTransport:
+  enabled: true
+  gatewayHost: 127.0.0.1
+  gatewayPort: 25700
+  statusIntervalMillis: 500
+
+# Push real Paper/world-originated block changes to the gateway over persistent transport.
+# This is what makes Paper-side plugin/world changes visible to gateway-connected clients without
+# waiting for a full chunk reload.
+liveBlockDeltas:
+  enabled: true
+  debug: false
+
+
+simulationChunkTickets:
+  enabled: true
+  radiusChunks: 2
+  ttlMillis: 15000
+  cleanupIntervalMillis: 2000
+  forceLoaded: false
+
+# Push Paper/native entity movement and removal directly to the gateway over the
+# persistent transport. This is the first real-time Paper simulation bridge and
+# makes falling blocks, mobs, and item entities feel much less poll-laggy.
+liveEntityDeltas:
+  enabled: true
+  debug: false
+  intervalTicks: 2
+  periodicRefreshTicks: 20
+  moveEpsilonBlocks: 0.03
+  maxEntitiesPerTick: 512
+
+# Paper-authoritative portal destination resolver. The gateway asks the target
+# dimension shard to load/validate the destination before moving the player.
+portalResolve:
+  searchRadiusBlocks: 128
+  verticalSearchBlocks: 32
+  autoCreateNetherPortals: true

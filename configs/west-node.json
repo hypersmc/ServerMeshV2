@@ -1,0 +1,40 @@
+{
+  "shardId": "west",
+  "host": "127.0.0.1",
+  "controlPort": 25610,
+  "bounds": {
+    "minX": -30000000,
+    "maxX": -1,
+    "minZ": -30000000,
+    "maxZ": 30000000
+  },
+  "baseBlock": "minecraft:stone",
+  "subsurfaceBlock": "minecraft:dirt",
+  "surfaceBlock": "minecraft:grass_block",
+  "baseFromY": 0,
+  "subsurfaceFromY": 78,
+  "surfaceY": 80,
+  "overlapChunks": 2,
+  "testEntities": [
+    {
+      "entityId": "west:cow-1",
+      "shardId": "west",
+      "type": "minecraft:cow",
+      "x": -2.5,
+      "y": 81.0,
+      "z": 5.5,
+      "yaw": 180.0,
+      "pitch": 0.0,
+      "customName": "west cow (handoff demo)"
+    }
+  ],
+  "demoEntityMotionEnabled": true,
+  "demoEntityMotionRadiusBlocks": 8.0,
+  "demoEntityMotionPeriodMillis": 9000,
+  "demoEntityMotionCanCrossShardBounds": true,
+  "persistentTransportEnabled": true,
+  "gatewayTransportHost": "127.0.0.1",
+  "gatewayTransportPort": 25700,
+  "persistentStatusIntervalMillis": 500,
+  "dimension": "minecraft:overworld"
+}

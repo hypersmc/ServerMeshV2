@@ -1,0 +1,62 @@
+{
+  "version" : 1,
+  "savedAtMillis" : 1784208753606,
+  "players" : {
+    "e931e754-671c-4430-9b39-560ffc94b20b" : {
+      "playerId" : "e931e754-671c-4430-9b39-560ffc94b20b",
+      "username" : "HypersMC",
+      "dimension" : "minecraft:overworld",
+      "pose" : {
+        "x" : 32.12315934717113,
+        "y" : 62.0,
+        "z" : 6.683076944277875,
+        "yaw" : 82.20032,
+        "pitch" : 10.800013
+      },
+      "authorityShardId" : "overworld-main-east",
+      "health" : 6.1666669845581055,
+      "food" : 20,
+      "gameMode" : "creative",
+      "allowFlying" : true,
+      "forceGameMode" : false,
+      "hasBedRespawn" : true,
+      "bedBlockX" : 8,
+      "bedBlockY" : 62,
+      "bedBlockZ" : 6,
+      "bedRespawnPose" : {
+        "x" : 8.5,
+        "y" : 62.0,
+        "z" : 5.5,
+        "yaw" : 2.2500496,
+        "pitch" : 33.90001
+      },
+      "savedAtMillis" : 1784208753606,
+      "reason" : "move-accepted"
+    },
+    "380df991-f603-344c-a090-369bad2a924a" : {
+      "playerId" : "380df991-f603-344c-a090-369bad2a924a",
+      "username" : "Dev",
+      "dimension" : "minecraft:overworld",
+      "pose" : {
+        "x" : -0.004397877036882426,
+        "y" : 79.62389551563032,
+        "z" : -1.7082075827585808,
+        "yaw" : -138.44934,
+        "pitch" : 89.09999
+      },
+      "authorityShardId" : "overworld-main-west",
+      "health" : 20.0,
+      "food" : 20,
+      "gameMode" : "creative",
+      "allowFlying" : true,
+      "forceGameMode" : false,
+      "hasBedRespawn" : false,
+      "bedBlockX" : 0,
+      "bedBlockY" : 0,
+      "bedBlockZ" : 0,
+      "bedRespawnPose" : null,
+      "savedAtMillis" : 1784150802383,
+      "reason" : "move-accepted"
+    }
+  }
+}

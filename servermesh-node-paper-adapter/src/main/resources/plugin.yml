@@ -1,0 +1,21 @@
+name: ServerMeshPaperAdapter
+version: ${project.version}
+main: com.servermesh.paper.plugin.ServerMeshPaperAdapterPlugin
+api-version: '1.21'
+author: ServerMesh prototype
+load: POSTWORLD
+description: Paper-backed ServerMesh node adapter with a real backend-player control and state relay.
+commands:
+  servermeshpaper:
+    description: ServerMesh Paper adapter debug command.
+    usage: /servermeshpaper reload|clearcache|testblocks [x y z]|testblocks clear [x y z]|testportal [clear] [pair] [x y z] [axis=x|z]
+    permission: servermesh.paper.admin
+  servermeshbackend:
+    description: Proves that the command sender is the real backend Bukkit Player.
+    usage: /servermeshbackend
+    permission: servermesh.paper.backendproof
+permissions:
+  servermesh.paper.admin:
+    default: op
+  servermesh.paper.backendproof:
+    default: true

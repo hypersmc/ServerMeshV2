@@ -1,0 +1,67 @@
+shardId: east
+dimension: minecraft:overworld
+host: 127.0.0.1
+controlPort: 25611
+world: world
+bounds:
+  minX: 0
+  maxX: 30000000
+  minZ: -30000000
+  maxZ: 30000000
+overlapChunks: 2
+snapshotMinY: auto
+snapshotMaxY: auto
+loadChunksOnDemand: true
+
+# v0.2.0 real Paper player proof of concept. The Paper Minecraft port must be
+# private/firewalled and server.properties must use online-mode=false because
+# the public gateway authenticates the real client and connects here with a
+# short-lived synthetic ticket. Port 0 advertises Bukkit.getPort().
+backendPlayerSessions:
+  enabled: true
+  advertisedHost: 127.0.0.1
+  advertisedPort: 0
+  ticketTtlMillis: 10000
+  hideJoinQuitMessages: true
+  syntheticUsernamePrefix: SM
+fireServerMeshBlockMutationEvent: true
+streamPaperEntities: true
+
+# Verbose beacon workstation trace logging. Enable only while debugging beacon packets/persistence.
+beaconWorkstationDebug: false
+
+# Verbose crafter disabled_slots block-data persistence logging. Enable only while debugging crafters.
+crafterBlockDataDebug: false
+
+# First persistent ServerMesh transport. HTTP remains enabled for chunks/mutations/debug.
+persistentTransport:
+  enabled: true
+  gatewayHost: 127.0.0.1
+  gatewayPort: 25700
+  statusIntervalMillis: 500
+
+
+liveBlockDeltas:
+  enabled: true
+  debug: false
+
+
+# Keeps gateway-observed Paper chunks loaded/ticking even when no real client is
+# directly connected to the Paper server. This is required for vanilla physics
+# such as falling sand/gravel and for Paper entity movement while the only real
+# player is connected to the ServerMesh gateway.
+simulationChunkTickets:
+  enabled: true
+  radiusChunks: 2
+  ttlMillis: 15000
+  cleanupIntervalMillis: 2000
+  forceLoaded: false
+
+# Push Paper/native entity movement/removal to the gateway over persistent transport.
+liveEntityDeltas:
+  enabled: true
+  debug: false
+  intervalTicks: 2
+  periodicRefreshTicks: 20
+  moveEpsilonBlocks: 0.03
+  maxEntitiesPerTick: 512

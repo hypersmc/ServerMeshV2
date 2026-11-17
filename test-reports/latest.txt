@@ -1,0 +1,128 @@
+ServerMesh one-world core validation
+Player: HypersMC (e931e754-671c-4430-9b39-560ffc94b20b)
+Suite: one-world-core version 2
+Started: 2026-07-15 00:13:48 CEST
+Updated: 2026-07-15 00:21:49 CEST
+Checkpoint: gateway-shutdown
+Result: passed=13 partial=6 failed=2 skipped=0 pending=2
+Current step: 22/23
+
+01 PASSED  Basic movement
+   walked at least 5 blocks
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=22.96 62.00 13.05
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=27.70 62.80 12.67
+
+02 PARTIAL Sprint, jump, crouch and swim
+   still no swim animation
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=27.70 62.80 12.67
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=42.59 62.00 3.11
+
+03 PASSED  Cross an Overworld shard boundary
+   authority changed overworld-main-east -> west within minecraft:overworld
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=42.59 62.00 3.11
+   end:   dimension=minecraft:overworld authority=west authorityDimension=minecraft:overworld mode=creative pos=0.48 80.81 -4.21
+
+04 PASSED  Survival place and break
+   manual tester result
+   start: dimension=minecraft:overworld authority=west authorityDimension=minecraft:overworld mode=creative pos=0.48 80.81 -4.21
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=6.85 62.00 -4.30
+
+05 PARTIAL Creative place and break
+   i can "eat" food but it will not take an item from the stack
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=6.85 62.00 -4.30
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=29.81 62.00 -3.08
+
+06 PASSED  Adventure restrictions
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=29.81 62.00 -3.08
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=adventure pos=25.33 62.00 10.95
+
+07 PARTIAL Spectator restrictions
+   cannot use teleport function in the spectator system, and floating head with nametag is still there
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=adventure pos=25.33 62.00 10.95
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=spectator pos=36.53 66.48 5.08
+
+08 PASSED  Cross-shard chat
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=spectator pos=36.53 66.48 5.08
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=6.16 64.12 -0.02
+
+09 FAILED  Vanilla/Paper command routing
+   doesn't reach
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=6.16 64.12 -0.02
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=31.63 64.12 -1.29
+
+10 PASSED  Entity visibility and attack
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=31.63 64.12 -1.29
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=28.86 62.00 0.97
+
+11 PASSED  Item drop, pickup and stack merge
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=28.86 62.00 0.97
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=18.18 62.00 -3.94
+
+12 PASSED  Falling blocks
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=18.18 62.00 -3.94
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=20.93 62.00 -3.11
+
+13 PARTIAL Stateful and multiblock blocks
+   stuff like furnaces does have state that marks it as "burning somthing" so the model updates but it doesn't do that
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=20.93 62.00 -3.11
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=20.96 62.00 22.18
+
+14 PARTIAL Containers and persistence
+   enderchest isn't synced between dims or shards
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=20.96 62.00 22.18
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=19.91 63.51 18.85
+
+15 FAILED  Damaged item round-trip
+   still no damage on tools
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=19.91 63.51 18.85
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=10.34 62.00 6.56
+
+16 PASSED  Workstation sweep
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=10.34 62.00 6.56
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=16.72 62.00 15.44
+
+17 PARTIAL Health, food and damage
+   no food consume works at all, and the food bar doesn't give health if full
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=16.72 62.00 15.44
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=28.27 62.00 21.31
+
+18 PASSED  Death
+   gateway observed PlayerDeathEvent
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=28.27 62.00 21.31
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=25.54 62.00 5.20
+
+19 PASSED  Respawn
+   gateway observed PlayerRespawnEvent
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=25.54 62.00 5.20
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=25.54 62.00 5.20
+
+20 PASSED  Bed respawn
+   manual tester result
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=survival pos=25.54 62.00 5.20
+   end:   dimension=minecraft:overworld authority=west authorityDimension=minecraft:overworld mode=survival pos=-8.50 81.00 0.50
+
+21 PASSED  Reconnect persistence
+   reconnected at saved disconnect position 7.70 73.00 5.30 delta=0.00 authority=overworld-main-east persisted=dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=first-spawn-selected savedAt=1784067694938
+   start: dimension=minecraft:overworld authority=west authorityDimension=minecraft:overworld mode=survival pos=-8.50 81.00 0.50
+   end:   dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=7.70 73.00 5.30
+   disconnectExpectedDimension: minecraft:overworld
+   reconnectPersistedState: dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=disconnect-accepted savedAt=1784067693681
+   lastObservation: disconnect observed at minecraft:overworld 7.70 73.00 5.30; persisted=dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=disconnect-accepted savedAt=1784067693681
+   disconnectExpectedShard: overworld-main-east
+   disconnectPersistedState: dimension=minecraft:overworld pos=7.70 73.00 5.30 authority=overworld-main-east reason=disconnect-accepted savedAt=1784067693681
+   reconnectExpectedShard: overworld-main-east
+   disconnectExpectedPosition: 7.70 73.00 5.30
+   reconnectExpectedDimension: minecraft:overworld
+   reconnectExpectedPosition: 7.70 73.00 5.30
+
+22 PASSED Join while saved shard is offline/recovering
+   start: dimension=minecraft:overworld authority=overworld-main-east authorityDimension=minecraft:overworld mode=creative pos=7.70 73.00 5.30
+
+23 PASSED Shard offline and recovery while connected
+

@@ -1,0 +1,58 @@
+# Example Paper adapter config for the Nether test shard.
+# Copy/adapt this for the Paper server listening on 25612 if that server owns the full Nether test layer.
+shardId: nether-main-east
+dimension: minecraft:the_nether
+host: 127.0.0.1
+controlPort: 25612
+world: world
+bounds:
+  minX: -30000000
+  maxX: 30000000
+  minZ: -30000000
+  maxZ: 30000000
+overlapChunks: 2
+snapshotMinY: auto
+snapshotMaxY: auto
+loadChunksOnDemand: true
+
+# v0.2.0 real Paper player proof of concept. The Paper Minecraft port must be
+# private/firewalled and server.properties must use online-mode=false because
+# the public gateway authenticates the real client and connects here with a
+# short-lived synthetic ticket. Port 0 advertises Bukkit.getPort().
+backendPlayerSessions:
+  enabled: true
+  advertisedHost: 127.0.0.1
+  advertisedPort: 0
+  ticketTtlMillis: 10000
+  hideJoinQuitMessages: true
+  syntheticUsernamePrefix: SM
+fireServerMeshBlockMutationEvent: true
+streamPaperEntities: true
+
+beaconWorkstationDebug: false
+crafterBlockDataDebug: false
+
+persistentTransport:
+  enabled: true
+  gatewayHost: 127.0.0.1
+  gatewayPort: 25700
+  statusIntervalMillis: 500
+
+liveBlockDeltas:
+  enabled: true
+  debug: false
+
+simulationChunkTickets:
+  enabled: true
+  radiusChunks: 2
+  ttlMillis: 15000
+  cleanupIntervalMillis: 2000
+  forceLoaded: false
+
+liveEntityDeltas:
+  enabled: true
+  debug: false
+  intervalTicks: 2
+  periodicRefreshTicks: 20
+  moveEpsilonBlocks: 0.03
+  maxEntitiesPerTick: 512

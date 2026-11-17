@@ -25,7 +25,7 @@ class GatewayConsoleInputTest {
 
     @Test
     void acceptsCaseInsensitiveStopAliases() {
-        for (String stop : List.of("STOP", " /stop ", " quit ", "/EXIT")) {
+        for (String stop : List.of("STOP", " /stop ", " quit ", "/EXIT", "end", " END ", "/End")) {
             AtomicInteger stops = new AtomicInteger();
             GatewayConsoleInput.run(new BufferedReader(new StringReader(stop + "\n")),
                     ignored -> { throw new AssertionError("should not execute stop as normal command"); },

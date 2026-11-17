@@ -42,7 +42,8 @@ A build also runs automatically on pushes and pull requests. The artifact is a d
 
 The gateway is not a Paper server, but its console now accepts the normal `stop`
 command. Set your **Pterodactyl gateway egg's stop command to `stop`**.
-`quit` and `exit` are also accepted. Other nonempty console lines are
+`quit`, `exit`, and `end` are also accepted. Configure the egg to send any one of
+these commands as its stop command. Other nonempty console lines are
 forwarded to Minestom's command manager (for example, ServerMesh's own
 registered commands); the optional leading `/` is removed.
 

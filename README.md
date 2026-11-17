@@ -197,9 +197,10 @@ After building, find the deployment-ready JARs under `dist/` using stable names:
 
 ```text
 dist/servermesh-gateway.jar
-dist/servermesh-node.jar
 dist/servermesh-node-paper-adapter.jar
 ```
+
+The standalone demo node is only bundled when you run `bash scripts/build-without-paper.sh`, which produces a gateway + demo-node bundle instead.
 
 For builds generated entirely on GitHub and server deployment instructions, see
 [Build and deploy](docs/BUILD_AND_DEPLOY.md). GitHub Actions publishes the same

@@ -12,7 +12,4 @@ fi
 echo "Building ServerMeshV2 ${version} (clean reactor build)"
 mvn -DskipTests clean package
 
-echo "Built ServerMeshV2 ${version}:"
-echo "  servermesh-gateway/target/servermesh-gateway-${version}.jar"
-echo "  servermesh-node/target/servermesh-node-${version}.jar"
-echo "  servermesh-node-paper-adapter/target/servermesh-node-paper-adapter-${version}.jar"
+bash scripts/collect-jars.sh

@@ -12,6 +12,4 @@ fi
 echo "Building ServerMeshV2 ${version} without the Paper adapter (clean reactor build)"
 mvn -DskipTests -pl '!servermesh-node-paper-adapter' clean package
 
-echo "Built ServerMeshV2 ${version}:"
-echo "  servermesh-gateway/target/servermesh-gateway-${version}.jar"
-echo "  servermesh-node/target/servermesh-node-${version}.jar"
+bash scripts/collect-jars.sh --without-paper

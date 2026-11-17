@@ -357,18 +357,20 @@ public final class MeshGatewayServer {
             // Save accepted client positions before Minestom disconnects players;
             // keep the existing safe-join rule so a temporary hold position never
             // overwrites a player's actual saved position.
-            for (Player player : List.copyOf(MinecraftServer.getConnectionManager().getOnlinePlayers())) {
-                try {
-                    if (!safeJoinManager.isWaiting(player)) {
-                        playerPersistenceStore.saveNowAt(player, player.getPosition(),
-                                authorityRouter.authorityShardId(player.getUuid()),
-                                playerDimensionManager.dimension(player), "gateway-stop");
+            shutdownStep("player location save", () -> {
+                for (Player player : List.copyOf(MinecraftServer.getConnectionManager().getOnlinePlayers())) {
+                    try {
+                        if (!safeJoinManager.isWaiting(player)) {
+                            playerPersistenceStore.saveNowAt(player, player.getPosition(),
+                                    authorityRouter.authorityShardId(player.getUuid()),
+                                    playerDimensionManager.dimension(player), "gateway-stop");
+                        }
+                    } catch (Exception e) {
+                        System.err.printf("[gateway] shutdown save failed for %s: %s%n",
+                                player.getUsername(), e.getMessage());
                     }
-                } catch (Exception e) {
-                    System.err.printf("[gateway] shutdown save failed for %s: %s%n",
-                            player.getUsername(), e.getMessage());
                 }
-            }
+            });
 
             // Kick clients and stop the Minestom tick/network process before closing
             // the ServerMesh services that disconnect handlers still depend on.

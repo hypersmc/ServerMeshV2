@@ -69,6 +69,10 @@ public final class MeshGatewayServer {
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
     public static void main(String[] args) throws Exception {
+        // Minestom normally registers its own SIGTERM hook at start(). Avoid
+        // racing that hook with ours: ServerMesh must save players before
+        // stopping Minestom, then close backend sessions and private listeners.
+        System.setProperty("minestom.shutdown-on-signal", "false");
         GatewayConfig config = loadConfig();
         PlayerPersistenceStore playerPersistenceStore = new PlayerPersistenceStore(config);
         PlayerDimensionManager playerDimensionManager = new PlayerDimensionManager(config);

@@ -4,3 +4,4 @@ javac.*.args
 .idea/
 *.iml
 .DS_Store
+/dist/

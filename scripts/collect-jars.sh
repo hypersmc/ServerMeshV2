@@ -16,9 +16,9 @@ if [[ $# -eq 1 ]]; then
   mode="without-paper"
 fi
 
-modules="servermesh-gateway servermesh-node"
-if [[ "$mode" == "full" ]]; then
-  modules="$modules servermesh-node-paper-adapter"
+modules="servermesh-gateway servermesh-node-paper-adapter"
+if [[ "$mode" == "without-paper" ]]; then
+  modules="servermesh-gateway servermesh-node"
 fi
 
 # Verify every expected build output exists before touching a previous dist/.

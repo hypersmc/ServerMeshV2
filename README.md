@@ -193,6 +193,18 @@ Equivalent:
 mvn -DskipTests clean package
 ```
 
+After building, find the deployment-ready JARs under `dist/` using stable names:
+
+```text
+dist/servermesh-gateway.jar
+dist/servermesh-node.jar
+dist/servermesh-node-paper-adapter.jar
+```
+
+For builds generated entirely on GitHub and server deployment instructions, see
+[Build and deploy](docs/BUILD_AND_DEPLOY.md). GitHub Actions publishes the same
+`dist/` bundle as a downloadable workflow artifact.
+
 ## Run the demo
 
 Open three terminals.

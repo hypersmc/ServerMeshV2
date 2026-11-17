@@ -9,11 +9,16 @@ import com.servermesh.gateway.routing.RegionDirectory;
 import com.servermesh.nodeapi.MeshNodeClient;
 
 import net.minestom.server.coordinate.Pos;
+import net.minestom.server.instance.Chunk;
 import net.minestom.server.instance.InstanceContainer;
+import net.minestom.server.instance.LightingChunk;
 import com.servermesh.gateway.world.GatewayDimensionInstances;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,6 +30,14 @@ public final class InterestWindowStreamer implements AutoCloseable {
     private final ShardHealthMonitor healthMonitor;
     private final GatewayDimensionInstances instances;
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
+    // Relight after Paper-backed chunks finish arriving, not during generation or
+    // on the Minestom tick thread. A single worker avoids overlapping expensive
+    // world-light passes from adjacent player interest windows.
+    private final ExecutorService lightingExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "servermesh-stream-lighting");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final Set<String> requestedWindows = ConcurrentHashMap.newKeySet();
 
     public InterestWindowStreamer(GatewayConfig config, RegionDirectory directory, MeshNodeClient shardClient, ShardHealthMonitor healthMonitor, InstanceContainer instance) {
@@ -90,25 +103,80 @@ public final class InterestWindowStreamer implements AutoCloseable {
         // Minestom chunk/lighting state is not a good place for arbitrary worker-thread
         // mutation. Keep shard prewarm/network work on the executor, but request gateway
         // chunk loads on the instance tick thread so LightingChunk palette/light state is
-        // built in the same ordering as normal instance activity. This is a narrow
-        // mitigation for palette crashes during handoff without disabling lighting.
+        // built in the same ordering as normal instance activity.
         instance.scheduleNextTick(inst -> {
+            List<CompletableFuture<Chunk>> newChunkLoads = new ArrayList<>();
             for (int cx = centerChunkX - radius; cx <= centerChunkX + radius; cx++) {
                 for (int cz = centerChunkZ - radius; cz <= centerChunkZ + radius; cz++) {
                     int loadChunkX = cx;
                     int loadChunkZ = cz;
-                    inst.loadChunk(loadChunkX, loadChunkZ).exceptionally(error -> {
-                        System.err.printf("[gateway] loadChunk %s %d,%d failed: %s%n",
-                                dimension, loadChunkX, loadChunkZ, error.getMessage());
-                        return null;
-                    });
+                    Chunk current = inst.getChunk(cx, cz);
+                    if (current != null && current.isLoaded()) {
+                        continue;
+                    }
+                    CompletableFuture<Chunk> load = inst.loadChunk(loadChunkX, loadChunkZ)
+                            .whenComplete((chunk, error) -> {
+                                if (error != null) {
+                                    System.err.printf("[gateway] loadChunk %s %d,%d failed: %s%n",
+                                            dimension, loadChunkX, loadChunkZ, error.getMessage());
+                                }
+                            });
+                    newChunkLoads.add(load);
+                }
+            }
+            if (newChunkLoads.isEmpty()) {
+                return;
+            }
+
+            // LightingChunk calculates skylight with neighboring terrain. Initial chunk
+            // packets can reach a player before those neighbors have finished loading,
+            // leaving visible dark patches. Relight once this window's new loads settle,
+            // then send light-only updates to viewers. Existing loaded chunks are not
+            // pointlessly relit each time a player enters another chunk.
+            CompletableFuture.allOf(newChunkLoads.toArray(CompletableFuture[]::new))
+                    .whenComplete((ignored, error) ->
+                            CompletableFuture.runAsync(() -> relightNewChunks(instance, dimension, newChunkLoads), lightingExecutor)
+                                    .exceptionally(relightError -> {
+                                        System.err.printf("[gateway] deferred relight %s failed: %s%n",
+                                                dimension, relightError.getMessage());
+                                        return null;
+                                    }));
+        });
+    }
+
+    private void relightNewChunks(InstanceContainer instance, String dimension,
+                                  List<CompletableFuture<Chunk>> loads) {
+        List<Chunk> loadedChunks = new ArrayList<>(loads.size());
+        for (CompletableFuture<Chunk> load : loads) {
+            if (load.isCompletedExceptionally() || load.isCancelled()) {
+                continue;
+            }
+            Chunk chunk = load.getNow(null);
+            if (chunk instanceof LightingChunk && chunk.isLoaded()) {
+                loadedChunks.add(chunk);
+            }
+        }
+        if (loadedChunks.isEmpty()) {
+            return;
+        }
+
+        // Minestom's relight() is thread-safe and updates the affected neighbors.
+        List<Chunk> affected = LightingChunk.relight(instance, loadedChunks);
+        instance.scheduleNextTick(inst -> {
+            for (Chunk chunk : affected) {
+                if (chunk instanceof LightingChunk lightingChunk && chunk.isLoaded()
+                        && inst.getChunk(chunk.getChunkX(), chunk.getChunkZ()) == chunk) {
+                    lightingChunk.sendLighting();
                 }
             }
         });
+        System.out.printf("[gateway] relit %d newly streamed %s chunks; affected=%d%n",
+                loadedChunks.size(), dimension, affected.size());
     }
 
     @Override
     public void close() {
         executor.shutdownNow();
+        lightingExecutor.shutdownNow();
     }
 }

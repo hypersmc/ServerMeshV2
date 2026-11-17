@@ -6,23 +6,22 @@ ServerMesh requires Java 21 and Maven to build locally. Run from the repository 
 bash scripts/build.sh
 ```
 
-The build compiles the full Maven reactor, then puts **only deployable** JARs in `dist/`:
+The build compiles the full Maven reactor, then puts the **two JARs used by the Paper-backed mesh** in `dist/`:
 
 | Artifact | Purpose |
 | --- | --- |
 | `dist/servermesh-gateway.jar` | Minestom-facing gateway process |
-| `dist/servermesh-node.jar` | Standalone semantic/demo shard node |
 | `dist/servermesh-node-paper-adapter.jar` | Plugin for each compatible Paper backend |
 
-The same folder includes `VERSION` and `SHA256SUMS` for verification. The JAR filenames remain stable across versions, making startup scripts easier.
+The same folder includes `VERSION` and `SHA256SUMS` for verification. The default Paper build does not include the standalone demo node. The JAR filenames remain stable across versions, making startup scripts easier.
 
-If you only want the gateway and standalone node:
+The standalone `servermesh-node` is for the earlier synthetic/demo-node setup and is **not needed** when using real Paper shards. To build a gateway + standalone demo-node bundle instead:
 
 ```bash
 bash scripts/build-without-paper.sh
 ```
 
-That script deliberately produces **two** JARs, not a stale Paper adapter from an earlier build.
+That script deliberately produces **two** JARs (`servermesh-gateway.jar` and `servermesh-node.jar`), and removes any Paper adapter left over from an earlier bundle.
 
 ## Build without installing Maven on the game server
 

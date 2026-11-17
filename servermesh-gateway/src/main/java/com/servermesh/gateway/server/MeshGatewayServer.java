@@ -60,6 +60,7 @@ import net.minestom.server.network.ConnectionState;
 
 import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Map;
 import java.nio.file.Path;
 
@@ -351,38 +352,75 @@ public final class MeshGatewayServer {
             playerDimensionManager.remove(event.getPlayer());
         });
 
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            streamer.close();
-            healthMonitor.close();
-            blockInteractionRouter.close();
-            entityStreamManager.close();
-            playerVisibilityManager.close();
-            playerStateSyncManager.close();
-            playerCombatRouter.close();
-            backendPlayerSessions.close();
-            playerCommandRouter.close();
-            playerFoodRouter.close();
-            playerFallDamageRouter.close();
-            portalEntityProjectionManager.close();
-            portalPreviewManager.close();
-            safeJoinManager.close();
-            coreTestManager.close();
-            try {
-                shardClientRef.close();
-            } catch (Exception e) {
-                System.err.println("[gateway] node client close failed: " + e.getMessage());
+        GatewayShutdownCoordinator shutdown = new GatewayShutdownCoordinator(() -> {
+            System.out.println("[gateway] stopping ServerMesh Gateway cleanly");
+            // Save accepted client positions before Minestom disconnects players;
+            // keep the existing safe-join rule so a temporary hold position never
+            // overwrites a player's actual saved position.
+            for (Player player : List.copyOf(MinecraftServer.getConnectionManager().getOnlinePlayers())) {
+                try {
+                    if (!safeJoinManager.isWaiting(player)) {
+                        playerPersistenceStore.saveNowAt(player, player.getPosition(),
+                                authorityRouter.authorityShardId(player.getUuid()),
+                                playerDimensionManager.dimension(player), "gateway-stop");
+                    }
+                } catch (Exception e) {
+                    System.err.printf("[gateway] shutdown save failed for %s: %s%n",
+                            player.getUsername(), e.getMessage());
+                }
             }
-            try {
-                if (persistentTransportRef != null) persistentTransportRef.close();
-            } catch (Exception e) {
-                System.err.println("[gateway] persistent transport close failed: " + e.getMessage());
+
+            // Kick clients and stop the Minestom tick/network process before closing
+            // the ServerMesh services that disconnect handlers still depend on.
+            shutdownStep("Minestom", MinecraftServer::stopCleanly);
+            shutdownStep("chunk streamer", streamer::close);
+            shutdownStep("shard health", healthMonitor::close);
+            shutdownStep("block interactions", blockInteractionRouter::close);
+            shutdownStep("entity streaming", entityStreamManager::close);
+            shutdownStep("player visibility", playerVisibilityManager::close);
+            shutdownStep("player state", playerStateSyncManager::close);
+            shutdownStep("combat", playerCombatRouter::close);
+            shutdownStep("backend Paper sessions", backendPlayerSessions::close);
+            shutdownStep("command routing", playerCommandRouter::close);
+            shutdownStep("food", playerFoodRouter::close);
+            shutdownStep("fall damage", playerFallDamageRouter::close);
+            shutdownStep("portal entity projection", portalEntityProjectionManager::close);
+            shutdownStep("portal preview", portalPreviewManager::close);
+            shutdownStep("safe join", safeJoinManager::close);
+            shutdownStep("core tests", coreTestManager::close);
+            shutdownStep("node client", shardClientRef::close);
+            if (persistentTransportRef != null) {
+                shutdownStep("persistent transport", persistentTransportRef::close);
             }
-        }, "servermesh-gateway-shutdown"));
+            System.out.println("[gateway] ServerMesh Gateway stopped");
+        });
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(shutdown::stop, "servermesh-gateway-shutdown"));
 
         System.out.printf("[gateway] starting ServerMesh Gateway version=%s on %s:%d%n",
                 buildVersion, config.listenHost, config.listenPort);
         System.out.println("[gateway] client connects here only; shard changes happen behind this one session");
         server.start(config.listenHost, config.listenPort);
+        GatewayConsoleInput.start(command -> MinecraftServer.getCommandManager().execute(
+                        MinecraftServer.getCommandManager().getConsoleSender(), command),
+                () -> {
+                    shutdown.stop();
+                    System.exit(0);
+                });
+        System.out.println("[gateway] console ready: stop | quit | exit; other commands routed to Minestom");
+    }
+
+    @FunctionalInterface
+    private interface ShutdownTask {
+        void run() throws Exception;
+    }
+
+    private static void shutdownStep(String name, ShutdownTask task) {
+        try {
+            task.run();
+        } catch (Exception e) {
+            System.err.printf("[gateway] shutdown %s failed: %s%n", name, e.getMessage());
+        }
     }
 
     private static void completeInitialJoin(Player player,

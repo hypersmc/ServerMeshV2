@@ -548,7 +548,8 @@ public final class PaperBlockEntityService {
             return null;
         }
         Material material = block.getType();
-        if (material.isAir()) {
+        // Avoid registry-backed Material.isAir() in this full-chunk hot path.
+        if (material == Material.AIR || material == Material.CAVE_AIR || material == Material.VOID_AIR) {
             return null;
         }
         // Chunk snapshots visit every non-air block. Only signs and supported

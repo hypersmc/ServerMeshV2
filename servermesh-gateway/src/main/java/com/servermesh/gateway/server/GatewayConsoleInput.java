@@ -35,7 +35,8 @@ public final class GatewayConsoleInput {
                 }
                 if (command.equalsIgnoreCase("stop")
                         || command.equalsIgnoreCase("quit")
-                        || command.equalsIgnoreCase("exit")) {
+                        || command.equalsIgnoreCase("exit")
+                        || command.equalsIgnoreCase("end")) {
                     stopServer.run();
                     return;
                 }

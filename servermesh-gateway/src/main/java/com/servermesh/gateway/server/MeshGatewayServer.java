@@ -23,6 +23,7 @@ import com.servermesh.gateway.node.PersistentNodeRegistry;
 import com.servermesh.gateway.node.PersistentRequestReplyMeshNodeClient;
 import com.servermesh.gateway.node.PersistentTransportServer;
 import com.servermesh.gateway.node.NativeChunkDataServer;
+import com.servermesh.gateway.node.HttpMeshNodeClient;
 import com.servermesh.gateway.player.GatewayPlayerSnapshots;
 import com.servermesh.gateway.player.PlayerDimensionManager;
 import com.servermesh.gateway.player.PlayerFallDamageRouter;
@@ -99,10 +100,15 @@ public final class MeshGatewayServer {
         }
 
         MeshNodeClient baseShardClient = NodeClientFactory.create(config, MAPPER);
+        if (config.chunkSnapshotBinaryTransportEnabled) {
+            if (!(baseShardClient instanceof HttpMeshNodeClient cachingClient)) {
+                throw new IllegalStateException("native chunk transport requires the caching gateway node client");
+            }
+            cachingClient.useNativeChunkTransport(nativeChunkData, config.nativeChunkTransportTimeoutMillis);
+        }
         MeshNodeClient shardClient = baseShardClient;
         if (config.persistentTransportEnabled && config.persistentTransportRequestReplyEnabled && persistentTransport != null) {
-            shardClient = new PersistentRequestReplyMeshNodeClient(MAPPER, baseShardClient, persistentTransport,
-                    config, nativeChunkData);
+            shardClient = new PersistentRequestReplyMeshNodeClient(MAPPER, baseShardClient, persistentTransport, config);
             System.out.println("[gateway] persistent request/reply enabled for small node operations; HTTP remains fallback/debug");
             if (config.chunkSnapshotBinaryTransportEnabled) {
                 System.out.printf("[gateway] native binary chunk TCP enabled on %s:%d (separate data socket)%n",

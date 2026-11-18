@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.servermesh</groupId>
         <artifactId>servermesh-v2</artifactId>
-        <version>0.2.6.11</version>
+        <version>0.2.6.12</version>
     </parent>
     <artifactId>servermesh-gateway</artifactId>
     <packaging>jar</packaging>

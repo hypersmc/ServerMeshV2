@@ -42,6 +42,9 @@ public final class GatewayConfig {
     /** Per-chunk native data request timeout. */
     public long nativeChunkTransportTimeoutMillis = 8000L;
 
+    /** Opt-in window/teleport/native chunk saturation diagnostics; no transport behavior changes. */
+    public boolean chunkStreamDiagnosticsEnabled = false;
+
     /** Create one private Minecraft protocol session to the authoritative Paper shard for each gateway player. */
     public boolean backendPlayerSessionsEnabled = true;
 

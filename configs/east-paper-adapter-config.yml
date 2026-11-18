@@ -13,6 +13,10 @@ snapshotMinY: auto
 snapshotMaxY: auto
 loadChunksOnDemand: true
 
+# 0.2.6.4: opt-in aggregate timing for chunk capture, worker wait,
+# encoding and native socket writes (one summary per 128 successful chunks).
+chunkPipelineTimingsEnabled: false
+
 # Section-aware snapshot capture (set false to compare with legacy full-Y scanning).
 chunkSnapshotCache:
   skipEmptySections: true

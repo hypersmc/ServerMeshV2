@@ -70,6 +70,9 @@ class WorldProfileGuardTest {
         assertFalse(guard.check(EAST).compatible());
         status(registry, null);
         assertTrue(guard.check(EAST).reason().contains("does not publish"));
+        status(registry, correct());
+        registry.markDisconnected("east");
+        assertFalse(guard.check(EAST).compatible(), "disconnected STATUS cannot admit a shard");
     }
 
     @Test
@@ -91,20 +94,20 @@ class WorldProfileGuardTest {
 
     @Test
     void rejectsMisconfiguredProfilesBeforeListening() {
-        WorldProfileSettings settings = profile();
-        settings.dimensions.get(0).seed = null;
+        WorldProfileSettings missingSeed = profile();
+        missingSeed.dimensions.get(0).seed = null;
         assertThrows(IllegalArgumentException.class,
-                () -> guard(settings, new PersistentNodeRegistry()));
-        settings = profile();
-        settings.minecraftVersion = "1.21.8";
-        WorldProfileSettings mismatch = settings;
+                () -> guard(missingSeed, new PersistentNodeRegistry()));
+
+        WorldProfileSettings versionMismatch = profile();
+        versionMismatch.minecraftVersion = "1.21.8";
         assertThrows(IllegalArgumentException.class,
-                () -> guard(mismatch, new PersistentNodeRegistry()));
-        settings = profile();
-        settings.dimensions = List.of();
-        WorldProfileSettings missing = settings;
+                () -> guard(versionMismatch, new PersistentNodeRegistry()));
+
+        WorldProfileSettings missingDimensions = profile();
+        missingDimensions.dimensions = List.of();
         assertThrows(IllegalArgumentException.class,
-                () -> guard(missing, new PersistentNodeRegistry()));
+                () -> guard(missingDimensions, new PersistentNodeRegistry()));
     }
 
     @Test

@@ -139,21 +139,31 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
      * A persistent-transport worker only reads the resulting immutable snapshot.
      */
     public void refreshWorldIdentity() {
-        World loaded = world();
-        String generator = loaded.getGenerator() == null
-                ? "vanilla" : loaded.getGenerator().getClass().getName();
-        List<String> datapacks = Bukkit.getDatapackManager().getEnabledPacks().stream()
-                .map(pack -> pack.getName()).sorted().distinct().toList();
-        WorldIdentity next = new WorldIdentity(
-                Bukkit.getMinecraftVersion(), config().dimension,
-                loaded.getEnvironment().name(), loaded.getSeed(), loaded.getMinHeight(), loaded.getMaxHeight(),
-                generator, datapacks);
-        if (!next.equals(worldIdentity)) {
-            System.out.printf("[paper-adapter] loaded world identity shard=%s version=%s dimension=%s environment=%s seed=%d buildHeight=%d..%d generator=%s datapacks=%s%n",
-                    config().shardId, next.minecraftVersion(), next.dimension(), next.environment(),
-                    next.seed(), next.minY(), next.maxY(), next.generator(), next.enabledDatapacks());
+        try {
+            World loaded = world();
+            String generator = loaded.getGenerator() == null
+                    ? "vanilla" : loaded.getGenerator().getClass().getName();
+            List<String> datapacks = Bukkit.getDatapackManager().getEnabledPacks().stream()
+                    .map(pack -> pack.getName()).sorted().distinct().toList();
+            WorldIdentity next = new WorldIdentity(
+                    Bukkit.getMinecraftVersion(), config().dimension,
+                    loaded.getEnvironment().name(), loaded.getSeed(), loaded.getMinHeight(), loaded.getMaxHeight(),
+                    generator, datapacks);
+            if (!next.equals(worldIdentity)) {
+                System.out.printf("[paper-adapter] loaded world identity shard=%s version=%s dimension=%s environment=%s seed=%d buildHeight=%d..%d generator=%s datapacks=%s%n",
+                        config().shardId, next.minecraftVersion(), next.dimension(), next.environment(),
+                        next.seed(), next.minY(), next.maxY(), next.generator(), next.enabledDatapacks());
+            }
+            worldIdentity = next;
+        } catch (RuntimeException e) {
+            // Never keep advertising a previously valid identity if the world
+            // unloads or its metadata can no longer be observed.
+            if (worldIdentity != null) {
+                System.err.printf("[paper-adapter] loaded world identity unavailable shard=%s: %s%n",
+                        config().shardId, e.getMessage());
+            }
+            worldIdentity = null;
         }
-        worldIdentity = next;
     }
 
     public MeshNodeStatus buildStatusSnapshot() {

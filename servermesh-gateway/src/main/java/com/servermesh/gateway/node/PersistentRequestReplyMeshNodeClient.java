@@ -103,8 +103,22 @@ public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClien
             fallback.prewarm(shard, request);
             return;
         }
-        persistentFireAndForget(shard, MeshNodeEndpoints.PREWARM_CHUNKS, request,
-                () -> fallback.prewarm(shard, request));
+        // Do not re-run an already accepted expensive prewarm over HTTP merely
+        // because its TCP acknowledgement was delayed or lost.
+        fireAndForget.submit(() -> {
+            if (!canUsePersistent(shard)) {
+                fallback.prewarm(shard, request);
+                return;
+            }
+            try {
+                transport.request(shard.shardId(), MeshNodeEndpoints.PREWARM_CHUNKS,
+                        request, Ack.class, Duration.ofMillis(Math.max(30000L,
+                                config.persistentTransportRequestTimeoutMillis)));
+            } catch (Exception e) {
+                System.err.printf("[gateway] persistent prewarm on %s uncertain: %s (no HTTP replay)%n",
+                        shard.shardId(), e.getMessage());
+            }
+        });
     }
 
     @Override

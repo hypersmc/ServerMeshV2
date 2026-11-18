@@ -22,6 +22,10 @@ snapshotMaxY: auto
 # If true, chunkSnapshot loads chunks synchronously when the gateway asks for them.
 loadChunksOnDemand: true
 
+# 0.2.6.4: opt-in aggregate timing for chunk capture, worker wait,
+# encoding and native socket writes (one summary per 128 successful chunks).
+chunkPipelineTimingsEnabled: false
+
 # v0.2.0 real Paper player proof of concept. The Paper Minecraft port must be
 # private/firewalled and server.properties must use online-mode=false because
 # the public gateway authenticates the real client and connects here with a

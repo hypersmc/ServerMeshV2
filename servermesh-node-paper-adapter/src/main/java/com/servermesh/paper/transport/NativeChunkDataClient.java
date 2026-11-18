@@ -27,6 +27,17 @@ public final class NativeChunkDataClient implements AutoCloseable {
     @FunctionalInterface
     public interface SnapshotSupplier {
         ChunkSnapshot get(ChunkSnapshotRequest request) throws Exception;
+
+        /** Capture may call Bukkit and runs on the bounded capture workers
+         * via the caller's synchronous Paper action. */
+        default Object prepare(ChunkSnapshotRequest request) throws Exception {
+            return get(request);
+        }
+
+        /** Override to assemble only read-only snapshots off Paper's thread. */
+        default ChunkSnapshot complete(Object prepared) throws Exception {
+            return (ChunkSnapshot) prepared;
+        }
     }
 
     private final String shardId;
@@ -71,7 +82,7 @@ public final class NativeChunkDataClient implements AutoCloseable {
         this.stageTimings = new ChunkPipelineTimings(timingEnabled,
                 "paper-native", shardId, timingLog,
                 "WorkerQueue", "SyncCaptureWall", "EncodeQueue",
-                "Encode", "WriteAndFlush", "Total");
+                "Assemble", "Encode", "WriteAndFlush", "Total");
     }
 
     public void start() {
@@ -116,15 +127,17 @@ public final class NativeChunkDataClient implements AutoCloseable {
                                 () -> {
                                     if (socket.isClosed()) throw new IOException("native chunk session closed");
                                     long captureStartedAt = timing ? System.nanoTime() : 0L;
-                                    ChunkSnapshot snapshot = snapshots.get(new ChunkSnapshotRequest(
+                                    Object prepared = snapshots.prepare(new ChunkSnapshotRequest(
                                             request.dimension(), request.chunkX(), request.chunkZ()));
                                     long capturedAt = timing ? System.nanoTime() : 0L;
-                                    return new CapturedChunk(snapshot, captureStartedAt, capturedAt);
+                                    return new CapturedChunk(prepared, captureStartedAt, capturedAt);
                                 },
                                 captured -> {
                                     if (socket.isClosed()) throw new IOException("native chunk session closed");
-                                    long encodeStartedAt = timing ? System.nanoTime() : 0L;
-                                    byte[] encoded = ChunkSnapshotBinaryCodec.encode(captured.snapshot(), mapper);
+                                    long assembleStartedAt = timing ? System.nanoTime() : 0L;
+                                    ChunkSnapshot snapshot = snapshots.complete(captured.prepared());
+                                    long assembledAt = timing ? System.nanoTime() : 0L;
+                                    byte[] encoded = ChunkSnapshotBinaryCodec.encode(snapshot, mapper);
                                     long encodedAt = timing ? System.nanoTime() : 0L;
                                     synchronized (writeLock) {
                                         NativeChunkDataProtocol.writeResponse(output, request.id(), encoded, null);
@@ -135,8 +148,9 @@ public final class NativeChunkDataClient implements AutoCloseable {
                                         long count = stageTimings.record(
                                                 captured.captureStartedAt() - receivedAt,
                                                 captured.capturedAt() - captured.captureStartedAt(),
-                                                encodeStartedAt - captured.capturedAt(),
-                                                encodedAt - encodeStartedAt,
+                                                assembleStartedAt - captured.capturedAt(),
+                                                assembledAt - assembleStartedAt,
+                                                encodedAt - assembledAt,
                                                 sentAt - encodedAt, sentAt - receivedAt);
                                         // Do not spam per-chunk queues; give one bounded
                                         // status sample alongside the stage averages.
@@ -188,7 +202,7 @@ public final class NativeChunkDataClient implements AutoCloseable {
         }
     }
 
-    private record CapturedChunk(ChunkSnapshot snapshot, long captureStartedAt, long capturedAt) { }
+    private record CapturedChunk(Object prepared, long captureStartedAt, long capturedAt) { }
 
     private static void sendError(DataOutputStream output, Object lock, long requestId, String reason) {
         try {

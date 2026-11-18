@@ -37,8 +37,8 @@ class ChunkSectionScanPlanTest {
                 new ChunkSectionScanPlan.Span(-53, -49),
                 new ChunkSectionScanPlan.Span(-32, -17),
                 new ChunkSectionScanPlan.Span(-16, -1),
-                new ChunkSectionScanPlan.Span(0, 15),
-                new ChunkSectionScanPlan.Span(16, 31)
+                new ChunkSectionScanPlan.Span(16, 31),
+                new ChunkSectionScanPlan.Span(32, 46)
         ), spans);
     }
 

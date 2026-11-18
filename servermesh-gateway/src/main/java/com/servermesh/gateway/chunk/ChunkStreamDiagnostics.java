@@ -9,6 +9,9 @@ import net.minestom.server.entity.Player;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
@@ -22,7 +25,7 @@ import java.util.concurrent.atomic.LongAdder;
  * Proximity is therefore a CORRELATION, not a claim of exact causality.
  * Never use these data to alter world state or choose shard ownership.
  */
-public final class ChunkStreamDiagnostics {
+public final class ChunkStreamDiagnostics implements AutoCloseable {
     private static final long REPORT_INTERVAL_MILLIS = 5000L;
     private static final long PLAYER_TRACE_TTL_MILLIS = 30000L;
 
@@ -31,12 +34,25 @@ public final class ChunkStreamDiagnostics {
     private final int prewarmRadius;
     private final Map<UUID, PlayerTrace> players = new ConcurrentHashMap<>();
     private final Map<String, ShardCounters> counters = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService reporter;
 
     public ChunkStreamDiagnostics(GatewayConfig config) {
         this.enabled = config.chunkStreamDiagnosticsEnabled;
         this.streamRadius = Math.max(1, config.streamRadiusChunks);
         this.prewarmRadius = Math.max(1, config.prewarmRadiusChunks);
+        this.reporter = enabled ? Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "servermesh-chunkdiag-reporter");
+            thread.setDaemon(true);
+            return thread;
+        }) : null;
         if (enabled) {
+            reporter.scheduleAtFixedRate(() -> {
+                try {
+                    counters.forEach((shard, stats) -> reportIfDue(shard, stats, false));
+                } catch (RuntimeException e) {
+                    System.err.println("[gateway] chunkdiag summary failed: " + e.getMessage());
+                }
+            }, 5, 5, TimeUnit.SECONDS);
             System.out.printf("[gateway] chunkdiag enabled minestomServerViewRadius=%d"
                             + " streamRadius=%d prewarmRadius=%d"
                             + " (proximity is correlation, not exact request origin)%n",
@@ -132,7 +148,7 @@ public final class ChunkStreamDiagnostics {
                         + " phase=" + nearest.reason() + " distance=" + distance;
             }
         }
-        reportIfDue(shardId, stats);
+        reportIfDue(shardId, stats, false);
     }
 
     public void completed(String shardId) {
@@ -153,10 +169,12 @@ public final class ChunkStreamDiagnostics {
         reportIfDue(shardId, stats);
     }
 
-    private static void reportIfDue(String shard, ShardCounters stats) {
+    private static void reportIfDue(String shard, ShardCounters stats, boolean force) {
+        if (stats.requests.sum() == 0 && stats.successes.sum() == 0
+                && stats.pendingLimit.sum() == 0 && stats.otherFailures.sum() == 0) return;
         long now = System.currentTimeMillis();
         long last = stats.lastReportMillis.get();
-        if (now - last < REPORT_INTERVAL_MILLIS
+        if ((!force && now - last < REPORT_INTERVAL_MILLIS)
                 || !stats.lastReportMillis.compareAndSet(last, now)) return;
         System.out.printf("[gateway] chunkdiag summary shard=%s intervalMs=%d"
                         + " requested=%d completed=%d pendingLimit=%d otherFailed=%d"
@@ -169,6 +187,16 @@ public final class ChunkStreamDiagnostics {
                 stats.unattributed.sumThenReset(), stats.maxDistance.getAndSet(0),
                 stats.outsideSample);
         stats.outsideSample = "-";
+    }
+
+    @Override
+    public void close() {
+        if (reporter != null) {
+            reporter.shutdownNow();
+            counters.forEach((shard, stats) -> reportIfDue(shard, stats, true));
+        }
+        players.clear();
+        counters.clear();
     }
 
     /** Chebyshev radius matches square Minecraft chunk view distance. */

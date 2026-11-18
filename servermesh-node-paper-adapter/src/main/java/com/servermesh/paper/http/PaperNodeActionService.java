@@ -45,6 +45,7 @@ import com.servermesh.common.world.BlockMutationRequest;
 import com.servermesh.common.world.BlockMutationResponse;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotRequest;
+import com.servermesh.common.world.WorldIdentity;
 import com.servermesh.common.world.PrewarmChunksRequest;
 import com.servermesh.common.world.PortalResolveRequest;
 import com.servermesh.common.world.PortalResolveResponse;
@@ -64,6 +65,7 @@ import com.servermesh.paper.portal.PaperPortalService;
 import com.servermesh.paper.workstation.WorkstationActionService;
 
 import org.bukkit.World;
+import org.bukkit.Bukkit;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -79,6 +81,7 @@ import java.util.function.Supplier;
  * HTTP and persistent-transport action facade for the Paper adapter node API.
  */
 public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Actions {
+    private volatile WorldIdentity worldIdentity;
     private final ObjectMapper mapper;
     private final Supplier<PaperNodeConfig> configSupplier;
     private final Supplier<World> worldSupplier;
@@ -131,6 +134,27 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
         this.portals = portals;
     }
 
+    /**
+     * Called on the Bukkit main thread at startup and periodically thereafter.
+     * A persistent-transport worker only reads the resulting immutable snapshot.
+     */
+    public void refreshWorldIdentity() {
+        World loaded = world();
+        String generator = loaded.getGenerator() == null
+                ? "vanilla" : loaded.getGenerator().getClass().getName();
+        List<String> datapacks = Bukkit.getDatapackManager().getEnabledPacks().stream()
+                .map(pack -> pack.getName()).sorted().distinct().toList();
+        WorldIdentity next = new WorldIdentity(
+                Bukkit.getMinecraftVersion(), config().dimension,
+                loaded.getEnvironment().name(), loaded.getSeed(), generator, datapacks);
+        if (!next.equals(worldIdentity)) {
+            System.out.printf("[paper-adapter] loaded world identity shard=%s version=%s dimension=%s environment=%s seed=%d generator=%s datapacks=%s%n",
+                    config().shardId, next.minecraftVersion(), next.dimension(), next.environment(),
+                    next.seed(), next.generator(), next.enabledDatapacks());
+        }
+        worldIdentity = next;
+    }
+
     public MeshNodeStatus buildStatusSnapshot() {
         PaperNodeConfig config = config();
         List<MeshEntitySnapshot> entitySnapshots = List.of();
@@ -152,7 +176,8 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
                 players.authoritySnapshots(),
                 players.shadowSnapshots(),
                 players.preparedSnapshots(),
-                entitySnapshots
+                entitySnapshots,
+                worldIdentity
         );
     }
 

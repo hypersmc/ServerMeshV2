@@ -42,7 +42,7 @@ final class BoundedChunkPipeline<T> implements AutoCloseable {
             throw new IllegalArgumentException("Invalid native chunk pipeline bounds");
         }
         this.maximumInFlight = maximumInFlight;
-        this.slots = new Semaphore(maximumInFlight);
+        this.slots = new Semaphore(maximumInFlight, true);
         this.captureExecutor = executor(captureThreads, maximumInFlight, namePrefix + "-capture");
         this.encodeExecutor = executor(encodeThreads, maximumInFlight, namePrefix + "-encode");
     }
@@ -60,15 +60,33 @@ final class BoundedChunkPipeline<T> implements AutoCloseable {
     }
 
     /**
-     * Returns false if the session is closed or its bounded capacity is full.
-     * The caller must send a protocol error for a rejected request.
+     * Waits briefly for a free permit while capture and encoding workers
+     * continue processing. This closes the race where Gateway receives a
+     * response and immediately sends its next request before Paper releases
+     * the corresponding permit. No unbounded queue is introduced.
+     *
+     * Returns false only if closed or the bounded wait expires.
+     * The caller must handle any rejected request explicitly.
      * Accepted work invokes exactly one of encode or onError, and releases
      * its permit even when the encoding or error response fails.
      */
     boolean submit(CheckedSupplier<T> capture, CheckedConsumer<T> encode,
                    Consumer<Exception> onError) {
-        if (closed.get() || !slots.tryAcquire()) return false;
         try {
+            return submit(capture, encode, onError, 1500L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    boolean submit(CheckedSupplier<T> capture, CheckedConsumer<T> encode,
+                   Consumer<Exception> onError, long capacityWaitMillis) throws InterruptedException {
+        if (closed.get()) return false;
+        if (!slots.tryAcquire(Math.max(0L, capacityWaitMillis), TimeUnit.MILLISECONDS)) return false;
+        boolean queued = false;
+        try {
+            if (closed.get()) return false;
             captureExecutor.execute(() -> {
                 T captured;
                 try {
@@ -99,10 +117,14 @@ final class BoundedChunkPipeline<T> implements AutoCloseable {
                     }
                 }
             });
+            queued = true;
             return true;
         } catch (RejectedExecutionException e) {
-            slots.release();
             return false;
+        } finally {
+            // A successfully queued request transfers permit ownership to
+            // the worker; rejected submissions release it right here.
+            if (!queued) slots.release();
         }
     }
 

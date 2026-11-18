@@ -20,10 +20,16 @@ import java.util.Objects;
  * This check is not a cryptographic attestation of the remote Paper process.
  */
 public final class WorldProfileGuard {
-    public record Verdict(boolean compatible, String reason) {
-        public static Verdict allow() { return new Verdict(true, "compatible"); }
-        public static Verdict deny(String reason) { return new Verdict(false, reason); }
+    public enum Status { DISABLED, UNVERIFIED, COMPATIBLE, MISMATCHED }
+
+    public record Assessment(Status status, String reason) {
+        public boolean compatible() {
+            return status == Status.COMPATIBLE || status == Status.DISABLED;
+        }
     }
+
+    /** Compatibility API used by the existing health gate. */
+    public record Verdict(boolean compatible, String reason) {}
 
     private final WorldProfileSettings profile;
     private final PersistentNodeRegistry registry;
@@ -75,47 +81,61 @@ public final class WorldProfileGuard {
     }
 
     public Verdict check(ShardRoute shard) {
-        if (!profile.enabled) return Verdict.allow();
-        if (shard == null) return Verdict.deny("missing shard");
+        Assessment assessment = assess(shard);
+        return new Verdict(assessment.compatible(), assessment.reason());
+    }
+
+    /** Detailed operator status without weakening the existing fail-closed gate. */
+    public Assessment assess(ShardRoute shard) {
+        if (!profile.enabled) return new Assessment(Status.DISABLED, "world profile enforcement disabled");
+        if (shard == null) return unverified("missing shard");
         String shardId = shard.shardId();
         if (!registry.isFresh(shardId, heartbeatTimeoutMillis)) {
-            return Verdict.deny("missing or stale persistent STATUS with world identity");
+            return unverified("missing or stale persistent STATUS with world identity");
         }
         MeshNodeStatus status = registry.status(shardId).orElse(null);
         if (status == null || status.worldIdentity() == null) {
-            return Verdict.deny("shard does not publish loaded-world identity (upgrade the Paper adapter)");
+            return unverified("shard does not publish loaded-world identity (upgrade the Paper adapter)");
         }
         String routeDimension = MeshDimension.normalize(shard.dimension());
         if (!routeDimension.equals(MeshDimension.normalize(status.dimension()))) {
-            return Verdict.deny("reported shard dimension " + status.dimension() + " != route " + routeDimension);
+            return mismatched("reported shard dimension " + status.dimension() + " != route " + routeDimension);
         }
         WorldIdentity actual = status.worldIdentity();
         if (!routeDimension.equals(actual.dimension())) {
-            return Verdict.deny("loaded world dimension " + actual.dimension() + " != route " + routeDimension);
+            return mismatched("loaded world dimension " + actual.dimension() + " != route " + routeDimension);
         }
         WorldProfileSettings.Dimension wanted = expected.get(routeDimension);
-        if (wanted == null) return Verdict.deny("unconfigured dimension " + routeDimension);
+        if (wanted == null) return mismatched("unconfigured dimension " + routeDimension);
         if (!profile.minecraftVersion.equals(actual.minecraftVersion())) {
-            return Verdict.deny("Minecraft version expected=" + profile.minecraftVersion + " actual=" + actual.minecraftVersion());
+            return mismatched("Minecraft version expected=" + profile.minecraftVersion + " actual=" + actual.minecraftVersion());
         }
         if (wanted.seed.longValue() != actual.seed()) {
-            return Verdict.deny("world seed expected=" + wanted.seed + " actual=" + actual.seed());
+            return mismatched("world seed expected=" + wanted.seed + " actual=" + actual.seed());
         }
         if (wanted.minY.intValue() != actual.minY() || wanted.maxY.intValue() != actual.maxY()) {
-            return Verdict.deny("world build height expected=" + wanted.minY + ".." + wanted.maxY
+            return mismatched("world build height expected=" + wanted.minY + ".." + wanted.maxY
                     + " actual=" + actual.minY() + ".." + actual.maxY());
         }
         if (!wanted.environment.equals(actual.environment())) {
-            return Verdict.deny("world environment expected=" + wanted.environment + " actual=" + actual.environment());
+            return mismatched("world environment expected=" + wanted.environment + " actual=" + actual.environment());
         }
         if (!wanted.generator.equals(actual.generator())) {
-            return Verdict.deny("chunk generator expected=" + wanted.generator + " actual=" + actual.generator());
+            return mismatched("chunk generator expected=" + wanted.generator + " actual=" + actual.generator());
         }
         List<String> packs = wanted.enabledDatapacks.stream().sorted().distinct().toList();
         if (!packs.equals(actual.enabledDatapacks())) {
-            return Verdict.deny("enabled datapack set expected=" + packs + " actual=" + actual.enabledDatapacks());
+            return mismatched("enabled datapack set expected=" + packs + " actual=" + actual.enabledDatapacks());
         }
-        return Verdict.allow();
+        return new Assessment(Status.COMPATIBLE, "compatible");
+    }
+
+    private static Assessment unverified(String reason) {
+        return new Assessment(Status.UNVERIFIED, reason);
+    }
+
+    private static Assessment mismatched(String reason) {
+        return new Assessment(Status.MISMATCHED, reason);
     }
 
     private static boolean blank(String value) {

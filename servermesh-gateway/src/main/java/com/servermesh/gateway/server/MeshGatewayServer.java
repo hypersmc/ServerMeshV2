@@ -22,6 +22,7 @@ import com.servermesh.gateway.interaction.PlayerFoodRouter;
 import com.servermesh.gateway.lifecycle.OfflineGuardrails;
 import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
 import com.servermesh.gateway.lifecycle.WorldProfileGuard;
+import com.servermesh.gateway.provision.GatewayBootstrapProfiles;
 import com.servermesh.gateway.node.NodeClientFactory;
 import com.servermesh.gateway.node.PersistentNodeRegistry;
 import com.servermesh.gateway.node.PersistentRequestReplyMeshNodeClient;
@@ -93,6 +94,16 @@ public final class MeshGatewayServer {
         if (config.worldProfile != null && config.worldProfile.enabled && !config.persistentTransportEnabled) {
             throw new IllegalArgumentException("worldProfile enforcement requires persistentTransportEnabled=true");
         }
+        GatewayBootstrapProfiles bootstrapProfiles = null;
+        if (config.worldProfile != null && config.worldProfile.bootstrap != null
+                && config.worldProfile.bootstrap.enabled) {
+            // Validate all shard-scoped keys and profiles before binding the
+            // network listener. Profile admission can stay disabled while new
+            // shards are staged from the same central profile.
+            bootstrapProfiles = new GatewayBootstrapProfiles(config, MAPPER);
+            System.out.printf("[gateway] bootstrap world profile service configured for %d shards on private mesh transport%n",
+                    bootstrapProfiles.allowedShards());
+        }
         PersistentNodeRegistry persistentRegistry = new PersistentNodeRegistry();
         // Validate the complete profile before binding any listeners or admitting shards.
         new WorldProfileGuard(config.worldProfile, persistentRegistry,
@@ -107,6 +118,7 @@ public final class MeshGatewayServer {
         NativeChunkDataServer nativeChunkData = null;
         if (config.persistentTransportEnabled) {
             persistentTransport = new PersistentTransportServer(MAPPER, persistentRegistry, config.persistentTransportHost, config.persistentTransportPort);
+            if (bootstrapProfiles != null) persistentTransport.setBootstrapProfiles(bootstrapProfiles);
             if (config.chunkSnapshotBinaryTransportEnabled) {
                 nativeChunkData = new NativeChunkDataServer(
                         config.nativeChunkTransportSharedSecret,

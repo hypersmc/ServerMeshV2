@@ -72,6 +72,7 @@ public final class ShardHealthMonitor implements AutoCloseable {
     private final MeshNodeClient shardClient;
     private final PersistentNodeRegistry persistentRegistry;
     private final WorldProfileGuard worldProfileGuard;
+    private final Map<String, ShardRoute> routesByShardId = new ConcurrentHashMap<>();
     private final Map<String, String> reportedProfileRejects = new ConcurrentHashMap<>();
     private final GatewayDimensionInstances instances;
     private final PlayerDimensionManager playerDimensions;
@@ -124,6 +125,7 @@ public final class ShardHealthMonitor implements AutoCloseable {
         this.playerDimensions = playerDimensions;
         this.blockEntityStore = Objects.requireNonNull(blockEntityStore, "blockEntityStore");
         for (ShardRoute shard : directory.shards()) {
+            routesByShardId.put(shard.shardId(), shard);
             stateByShard.put(shard.shardId(), State.UNKNOWN);
             consecutiveHealthFailures.put(shard.shardId(), 0);
             consecutiveHealthSuccesses.put(shard.shardId(), 0);
@@ -168,10 +170,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
     private boolean profileCompatible(String shardId) {
         if (!worldProfileGuard.enabled()) return true;
-        return directory.shards().stream()
-                .filter(shard -> shard.shardId().equals(shardId))
-                .findFirst().map(shard -> worldProfileGuard.check(shard).compatible())
-                .orElse(false);
+        ShardRoute route = routesByShardId.get(shardId);
+        return route != null && worldProfileGuard.check(route).compatible();
     }
 
     public String stateName(String shardId) {

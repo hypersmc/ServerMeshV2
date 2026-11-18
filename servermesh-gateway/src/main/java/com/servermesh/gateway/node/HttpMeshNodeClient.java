@@ -67,6 +67,10 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
 
     private final ObjectMapper mapper;
     private final HttpClient client;
+    // Chunk cache and all existing mutation invalidation rules are shared between
+    // HTTP legacy mode and the native TCP transport. No second cache to go stale.
+    private volatile NativeChunkDataServer nativeChunks;
+    private volatile long nativeChunkTimeoutMillis = 8000L;
     private final ExecutorService async = Executors.newFixedThreadPool(4);
     private final Map<String, Map<DimensionedChunkKey, ChunkSnapshot>> chunkCache = new ConcurrentHashMap<>();
 
@@ -88,6 +92,11 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
                 .build();
     }
 
+    public void useNativeChunkTransport(NativeChunkDataServer server, long timeoutMillis) {
+        this.nativeChunks = java.util.Objects.requireNonNull(server, "native chunk server");
+        this.nativeChunkTimeoutMillis = Math.max(500L, timeoutMillis);
+    }
+
     @Override
     public int invalidateShard(String shardId) {
         Map<DimensionedChunkKey, ChunkSnapshot> removed = chunkCache.remove(shardId);
@@ -102,7 +111,10 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
         if (cached != null) return cached;
 
         ChunkSnapshotRequest request = new ChunkSnapshotRequest(shard.dimension(), chunkX, chunkZ);
-        ChunkSnapshot snapshot = post(shard, MeshNodeEndpoints.CHUNK_SNAPSHOT, request, ChunkSnapshot.class);
+        NativeChunkDataServer channel = nativeChunks;
+        ChunkSnapshot snapshot = channel == null
+                ? post(shard, MeshNodeEndpoints.CHUNK_SNAPSHOT, request, ChunkSnapshot.class)
+                : channel.request(shard, chunkX, chunkZ, nativeChunkTimeoutMillis);
         perShard.put(key, snapshot);
         return snapshot;
     }

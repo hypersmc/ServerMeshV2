@@ -41,6 +41,10 @@ public final class PaperChunkSnapshotService {
     private final ChunkToucher chunkToucher;
     private final BlockEntitySnapshotProvider blockEntitySnapshotProvider;
     private final ChunkPipelineTimings stageTimings;
+    private final ChunkPipelineTimings nativePrepareTimings;
+    private final ChunkPipelineTimings nativeAssemblyTimings;
+    private final Object cacheMutationLock = new Object();
+    private final AtomicLong cacheEpoch = new AtomicLong();
 
     private final Map<Long, CachedChunkSnapshot> snapshotCache = new ConcurrentHashMap<>();
     private final AtomicLong cacheHits = new AtomicLong();
@@ -66,6 +70,12 @@ public final class PaperChunkSnapshotService {
         this.stageTimings = new ChunkPipelineTimings(initialConfig.chunkPipelineTimingsEnabled,
                 "paper-capture", initialConfig.shardId, plugin.getLogger()::info,
                 "Acquire", "SectionCopy", "BlockScan", "Biomes", "Total");
+        this.nativePrepareTimings = new ChunkPipelineTimings(initialConfig.chunkPipelineTimingsEnabled,
+                "paper-native-prepare", initialConfig.shardId, plugin.getLogger()::info,
+                "Acquire", "SectionCopy", "TileEntities", "Biomes", "Total");
+        this.nativeAssemblyTimings = new ChunkPipelineTimings(initialConfig.chunkPipelineTimingsEnabled,
+                "paper-native-assemble", initialConfig.shardId, plugin.getLogger()::info,
+                "BlockScan", "Total");
     }
 
     public ChunkSnapshot makeChunkSnapshot(int chunkX, int chunkZ) {
@@ -89,14 +99,19 @@ public final class PaperChunkSnapshotService {
 
     public void markDirty(int chunkX, int chunkZ) {
         long packed = new ChunkKey(chunkX, chunkZ).packed();
-        if (snapshotCache.remove(packed) != null) {
-            dirtyInvalidations.incrementAndGet();
+        synchronized (cacheMutationLock) {
+            cacheEpoch.incrementAndGet();
+            if (snapshotCache.remove(packed) != null) dirtyInvalidations.incrementAndGet();
         }
     }
 
     public void clear(String reason) {
-        int size = snapshotCache.size();
-        snapshotCache.clear();
+        int size;
+        synchronized (cacheMutationLock) {
+            cacheEpoch.incrementAndGet();
+            size = snapshotCache.size();
+            snapshotCache.clear();
+        }
         plugin.getLogger().info("Cleared " + size + " Paper chunk snapshot cache entries (" + reason + ")");
     }
 
@@ -114,6 +129,129 @@ public final class PaperChunkSnapshotService {
 
     public long dirtyInvalidations() {
         return dirtyInvalidations.get();
+    }
+
+    /**
+     * Capture the immutable Paper snapshot, complete biome sampling and the
+     * supported live block entities on Paper's synchronous server thread.
+     * The ordinary terrain scan is intentionally deferred to a native encode
+     * worker. No World/Chunk/Block reference escapes this method.
+     */
+    public PreparedNativeChunk prepareNativeChunk(int chunkX, int chunkZ) {
+        PaperNodeConfig config = config();
+        if (!config.chunkSnapshotSkipEmptySections) {
+            // Exact legacy full-height path for safe rollback.
+            return PreparedNativeChunk.cached(makeChunkSnapshot(chunkX, chunkZ));
+        }
+        long started = nativePrepareTimings.enabled() ? System.nanoTime() : 0L;
+        long packed = new ChunkKey(chunkX, chunkZ).packed();
+        long createdAt = System.currentTimeMillis();
+        long epoch;
+        synchronized (cacheMutationLock) {
+            epoch = cacheEpoch.get();
+            if (config.chunkSnapshotCacheEnabled) {
+                CachedChunkSnapshot cached = snapshotCache.get(packed);
+                if (cached != null && createdAt - cached.createdAtMillis() <= config.chunkSnapshotCacheTtlMillis) {
+                    cacheHits.incrementAndGet();
+                    return PreparedNativeChunk.cached(cached.snapshot());
+                }
+            }
+        }
+        cacheMisses.incrementAndGet();
+        World world = world();
+        if (config.loadChunksOnDemand) world.loadChunk(chunkX, chunkZ, true);
+        Chunk chunk = world.getChunkAt(chunkX, chunkZ);
+        chunkToucher.touch(chunkX, chunkZ, "native-chunk-snapshot");
+        long acquiredAt = nativePrepareTimings.enabled() ? System.nanoTime() : 0L;
+        int minY = config.effectiveSnapshotMinY(world);
+        int maxY = config.effectiveSnapshotMaxYInclusive(world);
+        int baseX = chunkX << 4;
+        int baseZ = chunkZ << 4;
+
+        // Bukkit documents ChunkSnapshot as a static, thread-safe read-only
+        // copy intended for processing on another thread. Capture it here.
+        org.bukkit.ChunkSnapshot palette = chunk.getChunkSnapshot(false, false, false);
+        long copiedAt = nativePrepareTimings.enabled() ? System.nanoTime() : 0L;
+        List<BlockEntitySnapshot> blockEntities = new ArrayList<>();
+        // Work on actual tile entities instead of scanning ~36K live blocks
+        // just to locate the few supported signs/containers.
+        for (org.bukkit.block.BlockState tile : chunk.getTileEntities(false)) {
+            int lx = tile.getX() - baseX;
+            int lz = tile.getZ() - baseZ;
+            if (lx < 0 || lx > 15 || lz < 0 || lz > 15
+                    || tile.getY() < minY || tile.getY() > maxY) continue;
+            org.bukkit.block.Block liveBlock = chunk.getBlock(lx, tile.getY(), lz);
+            if (!blockEntitySnapshotProvider.supports(liveBlock.getType())) continue;
+            BlockEntitySnapshot entity = blockEntitySnapshotProvider.snapshot(liveBlock);
+            if (entity != null) blockEntities.add(entity);
+        }
+        long tilesAt = nativePrepareTimings.enabled() ? System.nanoTime() : 0L;
+        List<ChunkBiome> biomes = new ArrayList<>();
+        collectBiomeSamples(world, baseX, baseZ, minY, maxY, biomes);
+        if (nativePrepareTimings.enabled()) {
+            long end = System.nanoTime();
+            nativePrepareTimings.record(acquiredAt - started, copiedAt - acquiredAt,
+                    tilesAt - copiedAt, end - tilesAt, end - started);
+        }
+        return new PreparedNativeChunk(null, palette, config.shardId, config.dimension,
+                chunkX, chunkZ, world.getMinHeight(), minY, maxY, packed, epoch, createdAt,
+                List.copyOf(blockEntities), List.copyOf(biomes));
+    }
+
+    /**
+     * Never call World, Chunk, Block or the live block-entity provider here.
+     * Only immutable Bukkit ChunkSnapshot data and detached DTOs are used.
+     */
+    public ChunkSnapshot completeNativeChunk(PreparedNativeChunk prepared) {
+        if (prepared.cachedSnapshot() != null) return prepared.cachedSnapshot();
+        long started = nativeAssemblyTimings.enabled() ? System.nanoTime() : 0L;
+        List<ChunkBlock> blocks = new ArrayList<>();
+        org.bukkit.ChunkSnapshot palette = prepared.palette();
+        List<ChunkSectionScanPlan.Span> spans = ChunkSectionScanPlan.nonEmpty(
+                prepared.worldMinY(), prepared.minY(), prepared.maxY(),
+                palette::isSectionEmpty);
+        for (ChunkSectionScanPlan.Span span : spans) {
+            for (int y = span.minY(); y <= span.maxYInclusive(); y++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    for (int lz = 0; lz < 16; lz++) {
+                        Material material = palette.getBlockType(lx, y, lz);
+                        if (!material.isAir()) {
+                            blocks.add(new ChunkBlock((prepared.chunkX() << 4) + lx, y,
+                                    (prepared.chunkZ() << 4) + lz,
+                                    palette.getBlockData(lx, y, lz).getAsString(false)));
+                        }
+                    }
+                }
+            }
+        }
+        ChunkSnapshot snapshot = new ChunkSnapshot(prepared.shardId(), prepared.dimension(),
+                prepared.chunkX(), prepared.chunkZ(), List.of(), blocks,
+                prepared.blockEntities(), prepared.biomes());
+        // Do not resurrect a stale capture after markDirty or clear has
+        // invalidated it while the off-thread block scan was running.
+        if (config().chunkSnapshotCacheEnabled) {
+            synchronized (cacheMutationLock) {
+                if (cacheEpoch.get() == prepared.epoch()) {
+                    putSnapshotLocked(prepared.packed(), snapshot, prepared.createdAt());
+                }
+            }
+        }
+        if (nativeAssemblyTimings.enabled()) {
+            long done = System.nanoTime();
+            nativeAssemblyTimings.record(done - started, done - started);
+        }
+        return snapshot;
+    }
+
+    public record PreparedNativeChunk(
+            ChunkSnapshot cachedSnapshot, org.bukkit.ChunkSnapshot palette,
+            String shardId, String dimension, int chunkX, int chunkZ,
+            int worldMinY, int minY, int maxY, long packed, long epoch,
+            long createdAt, List<BlockEntitySnapshot> blockEntities, List<ChunkBiome> biomes) {
+        static PreparedNativeChunk cached(ChunkSnapshot snapshot) {
+            return new PreparedNativeChunk(snapshot, null, null, null,
+                    0, 0, 0, 0, 0, 0L, 0L, 0L, List.of(), List.of());
+        }
     }
 
     private ChunkSnapshot buildChunkSnapshotUncached(int chunkX, int chunkZ) {
@@ -241,6 +379,12 @@ public final class PaperChunkSnapshotService {
     }
 
     private void putSnapshot(long packed, ChunkSnapshot snapshot, long now) {
+        synchronized (cacheMutationLock) {
+            putSnapshotLocked(packed, snapshot, now);
+        }
+    }
+
+    private void putSnapshotLocked(long packed, ChunkSnapshot snapshot, long now) {
         PaperNodeConfig config = config();
         if (snapshotCache.size() >= config.chunkSnapshotCacheMaxEntries && !snapshotCache.containsKey(packed)) {
             evictOne();

@@ -25,6 +25,9 @@ public final class GatewayConfig {
     /** Transport adapter used by the gateway for request/reply node calls. Current demo supports http-json. */
     public String nodeTransport = "http-json";
 
+    /** Experimental v1 paletted/DEFLATE full-chunk transfer, off by default. */
+    public boolean chunkSnapshotBinaryTransportEnabled = false;
+
     /** Create one private Minecraft protocol session to the authoritative Paper shard for each gateway player. */
     public boolean backendPlayerSessionsEnabled = true;
 

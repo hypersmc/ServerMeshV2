@@ -13,6 +13,10 @@ snapshotMinY: auto
 snapshotMaxY: auto
 loadChunksOnDemand: true
 
+# Section-aware snapshot capture (set false to compare with legacy full-Y scanning).
+chunkSnapshotCache:
+  skipEmptySections: true
+
 # v0.2.0 real Paper player proof of concept. The Paper Minecraft port must be
 # private/firewalled and server.properties must use online-mode=false because
 # the public gateway authenticates the real client and connects here with a

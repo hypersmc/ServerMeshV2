@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Fail-closed admission check for the observed loaded world on each shard.
@@ -34,6 +35,7 @@ public final class WorldProfileGuard {
     private final WorldProfileSettings profile;
     private final PersistentNodeRegistry registry;
     private final Map<String, WorldProfileSettings.Dimension> expected = new HashMap<>();
+    private final Set<String> bootstrapShardIds;
     private final long heartbeatTimeoutMillis;
 
     public WorldProfileGuard(WorldProfileSettings profile, PersistentNodeRegistry registry,
@@ -42,7 +44,10 @@ public final class WorldProfileGuard {
         this.profile = Objects.requireNonNull(profile, "profile");
         this.registry = registry;
         this.heartbeatTimeoutMillis = Math.max(500L, heartbeatTimeoutMillis);
-        if (!profile.enabled) return;
+        this.bootstrapShardIds = profile.bootstrap != null && profile.bootstrap.enabled
+                && profile.bootstrap.shardSecrets != null
+                ? Set.copyOf(profile.bootstrap.shardSecrets.keySet()) : Set.of();
+        if (!profile.enabled && bootstrapShardIds.isEmpty()) return;
         if (registry == null) throw new IllegalArgumentException("worldProfile requires persistent transport");
         if (blank(profile.profileId) || blank(profile.revision)) {
             throw new IllegalArgumentException("worldProfile requires profileId and revision");
@@ -69,7 +74,7 @@ public final class WorldProfileGuard {
             }
         }
         for (ShardRoute route : routes) {
-            if (!expected.containsKey(MeshDimension.normalize(route.dimension()))) {
+            if (enforces(route) && !expected.containsKey(MeshDimension.normalize(route.dimension()))) {
                 throw new IllegalArgumentException("worldProfile missing routed dimension " + route.dimension()
                         + " for shard " + route.shardId());
             }
@@ -77,7 +82,12 @@ public final class WorldProfileGuard {
     }
 
     public boolean enabled() {
-        return profile.enabled;
+        return profile.enabled || !bootstrapShardIds.isEmpty();
+    }
+
+    /** Global admission or the individual shard named by an enabled bootstrap key. */
+    public boolean enforces(ShardRoute shard) {
+        return shard != null && (profile.enabled || bootstrapShardIds.contains(shard.shardId()));
     }
 
     public Verdict check(ShardRoute shard) {
@@ -87,8 +97,8 @@ public final class WorldProfileGuard {
 
     /** Detailed operator status without weakening the existing fail-closed gate. */
     public Assessment assess(ShardRoute shard) {
-        if (!profile.enabled) return new Assessment(Status.DISABLED, "world profile enforcement disabled");
         if (shard == null) return unverified("missing shard");
+        if (!enforces(shard)) return new Assessment(Status.DISABLED, "world profile enforcement disabled for shard");
         String shardId = shard.shardId();
         if (!registry.isFresh(shardId, heartbeatTimeoutMillis)) {
             return unverified("missing or stale persistent STATUS with world identity");

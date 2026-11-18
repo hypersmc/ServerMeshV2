@@ -43,7 +43,6 @@ import com.servermesh.common.world.BlockMutationResponse;
 import com.servermesh.common.world.DimensionedChunkKey;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotRequest;
-import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
 import com.servermesh.common.world.PrewarmChunksRequest;
 import com.servermesh.common.world.PortalResolveRequest;
 import com.servermesh.common.world.PortalResolveResponse;
@@ -59,8 +58,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -70,10 +67,6 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
 
     private final ObjectMapper mapper;
     private final HttpClient client;
-    private final boolean binaryChunks;
-    private final Set<String> legacyOnlyShards = ConcurrentHashMap.newKeySet();
-    private final AtomicLong binaryTransfers = new AtomicLong();
-    private final AtomicLong binaryBytes = new AtomicLong();
     private final ExecutorService async = Executors.newFixedThreadPool(4);
     private final Map<String, Map<DimensionedChunkKey, ChunkSnapshot>> chunkCache = new ConcurrentHashMap<>();
 
@@ -89,12 +82,7 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
     private final Map<String, Map<DimensionedChunkKey, Long>> latestMutationSequenceByChunk = new ConcurrentHashMap<>();
 
     public HttpMeshNodeClient(ObjectMapper mapper) {
-        this(mapper, false);
-    }
-
-    public HttpMeshNodeClient(ObjectMapper mapper, boolean binaryChunks) {
         this.mapper = mapper;
-        this.binaryChunks = binaryChunks;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(TIMEOUT)
                 .build();
@@ -102,7 +90,6 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
 
     @Override
     public int invalidateShard(String shardId) {
-        legacyOnlyShards.remove(shardId);
         Map<DimensionedChunkKey, ChunkSnapshot> removed = chunkCache.remove(shardId);
         return removed == null ? 0 : removed.size();
     }
@@ -115,9 +102,7 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
         if (cached != null) return cached;
 
         ChunkSnapshotRequest request = new ChunkSnapshotRequest(shard.dimension(), chunkX, chunkZ);
-        ChunkSnapshot snapshot = binaryChunks && !legacyOnlyShards.contains(shard.shardId())
-                ? postBinarySnapshot(shard, request)
-                : post(shard, MeshNodeEndpoints.CHUNK_SNAPSHOT, request, ChunkSnapshot.class);
+        ChunkSnapshot snapshot = post(shard, MeshNodeEndpoints.CHUNK_SNAPSHOT, request, ChunkSnapshot.class);
         perShard.put(key, snapshot);
         return snapshot;
     }
@@ -316,55 +301,6 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
                 System.err.printf("[gateway] %s %s failed: %s%n", shard.shardId(), path, e.getMessage());
             }
         });
-    }
-
-    private ChunkSnapshot postBinarySnapshot(ShardRoute shard, ChunkSnapshotRequest request)
-            throws IOException, InterruptedException {
-        byte[] json = mapper.writeValueAsBytes(request);
-        HttpRequest httpRequest = HttpRequest.newBuilder(
-                        URI.create(shard.endpoint() + MeshNodeEndpoints.CHUNK_SNAPSHOT_BINARY))
-                .timeout(TIMEOUT)
-                .header("Content-Type", "application/json")
-                .header("Accept", ChunkSnapshotBinaryCodec.CONTENT_TYPE)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(json))
-                .build();
-        long started = System.nanoTime();
-        HttpResponse<byte[]> response = client.send(httpRequest, HttpResponse.BodyHandlers.ofByteArray());
-
-        // The old Paper adapter returns exactly 'not found' for an unregistered
-        // endpoint. Do not silently retry a valid endpoint's out-of-bounds 404,
-        // or malformed binary payloads, as a second expensive snapshot request.
-        if (response.statusCode() == 404
-                && "not found".equals(new String(response.body(), java.nio.charset.StandardCharsets.UTF_8))) {
-            legacyOnlyShards.add(shard.shardId());
-            System.out.printf("[gateway] %s has no binary chunk endpoint; using legacy JSON until reconnect%n",
-                    shard.shardId());
-            return post(shard, MeshNodeEndpoints.CHUNK_SNAPSHOT, request, ChunkSnapshot.class);
-        }
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("HTTP " + response.statusCode() + " from " + shard.shardId()
-                    + " binary chunk endpoint: "
-                    + new String(response.body(), java.nio.charset.StandardCharsets.UTF_8).substring(
-                            0, Math.min(response.body().length, 240)));
-        }
-        String mime = response.headers().firstValue("Content-Type").orElse("");
-        if (!mime.startsWith(ChunkSnapshotBinaryCodec.CONTENT_TYPE)) {
-            throw new IOException("unexpected binary chunk Content-Type from " + shard.shardId() + ": " + mime);
-        }
-        ChunkSnapshot snapshot = ChunkSnapshotBinaryCodec.decode(response.body(), mapper);
-        if (!shard.shardId().equals(snapshot.shardId())
-                || !shard.dimension().equals(snapshot.dimension())
-                || snapshot.chunkX() != request.chunkX() || snapshot.chunkZ() != request.chunkZ()) {
-            throw new IOException("binary chunk identity mismatch from " + shard.shardId());
-        }
-        long count = binaryTransfers.incrementAndGet();
-        long totalBytes = binaryBytes.addAndGet(response.body().length);
-        if (count % 128 == 0) {
-            long elapsedMillis = (System.nanoTime() - started) / 1_000_000L;
-            System.out.printf("[gateway] binary chunks=%d compressedBytes=%d avgBytes=%d latestRequestMs=%d%n",
-                    count, totalBytes, totalBytes / count, elapsedMillis);
-        }
-        return snapshot;
     }
 
     private <T> T post(ShardRoute shard, String path, Object body, Class<T> responseType) throws IOException, InterruptedException {

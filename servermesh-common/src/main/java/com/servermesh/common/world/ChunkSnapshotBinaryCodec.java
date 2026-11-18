@@ -1,6 +1,7 @@
 package com.servermesh.common.world;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.blockentity.BlockEntitySnapshot;
 
@@ -180,7 +181,13 @@ public final class ChunkSnapshotBinaryCodec {
                 int len = readCount(in, MAX_ENTITY_JSON_BYTES);
                 byte[] json = new byte[len];
                 in.readFully(json);
-                entities = mapper.readValue(json, ENTITIES_TYPE);
+                // Paper's JSON serializer also includes derived isFoo() GUI
+                // getters. Those are not record constructor fields, so the
+                // payload reader must tolerate them (as the gateway's legacy
+                // mapper already does) without relaxing the binary frame checks.
+                entities = mapper.readerFor(ENTITIES_TYPE)
+                        .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                        .readValue(json);
                 if (entities == null || entities.size() != entityCount) {
                     throw new IOException("block entity count mismatch");
                 }

@@ -1,0 +1,145 @@
+package com.servermesh.paper.transport;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.servermesh.common.world.ChunkSnapshot;
+import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
+import com.servermesh.common.world.ChunkSnapshotRequest;
+import com.servermesh.common.world.NativeChunkDataProtocol;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+
+/**
+ * Paper -> gateway independent bulk TCP connection on the existing gateway
+ * transport port. The socket reader never touches Bukkit world state:
+ * chunk capture delegates to the caller's main-thread-safe action service,
+ * and palette/compression processing runs on bounded worker threads.
+ */
+public final class NativeChunkDataClient implements AutoCloseable {
+    @FunctionalInterface
+    public interface SnapshotSupplier {
+        ChunkSnapshot get(ChunkSnapshotRequest request) throws Exception;
+    }
+
+    private final String shardId;
+    private final String host;
+    private final int port;
+    private final String secret;
+    private final ObjectMapper mapper;
+    private final SnapshotSupplier snapshots;
+    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
+            2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(48),
+            task -> {
+                Thread thread = new Thread(task, "servermesh-native-chunk-worker");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
+    private volatile boolean running;
+    private volatile Socket active;
+    private Thread connector;
+
+    public NativeChunkDataClient(String shardId, String host, int port, String secret,
+                                 ObjectMapper mapper, SnapshotSupplier snapshots) {
+        NativeChunkDataProtocol.validateSecret(secret);
+        this.shardId = shardId;
+        this.host = host;
+        this.port = port;
+        this.secret = secret;
+        this.mapper = mapper;
+        this.snapshots = snapshots;
+    }
+
+    public void start() {
+        if (running) return;
+        running = true;
+        connector = new Thread(this::loop, "servermesh-native-chunk-connect-" + shardId);
+        connector.setDaemon(true);
+        connector.start();
+    }
+
+    private void loop() {
+        while (running) {
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(host, port), 3000);
+                socket.setTcpNoDelay(true);
+                socket.setSoTimeout(10000); // authentication must finish promptly
+                DataInputStream input = new DataInputStream(socket.getInputStream());
+                DataOutputStream output = new DataOutputStream(socket.getOutputStream());
+                NativeChunkDataProtocol.clientHandshake(input, output, shardId, secret);
+                socket.setSoTimeout(0);
+                active = socket;
+                System.out.printf("[servermesh] native binary chunk TCP connected shard=%s gateway=%s:%d%n",
+                        shardId, host, port);
+
+                Object writeLock = new Object();
+                while (running && !socket.isClosed()) {
+                    NativeChunkDataProtocol.Request request = NativeChunkDataProtocol.readRequest(input);
+                    try {
+                        workers.execute(() -> {
+                            try {
+                                // actions.chunkSnapshot invokes Paper's synchronous
+                                // snapshot capture; encoding starts only after it returns.
+                                ChunkSnapshot captured = snapshots.get(new ChunkSnapshotRequest(
+                                        request.dimension(), request.chunkX(), request.chunkZ()));
+                                byte[] encoded = ChunkSnapshotBinaryCodec.encode(captured, mapper);
+                                synchronized (writeLock) {
+                                    NativeChunkDataProtocol.writeResponse(output, request.id(), encoded, null);
+                                    output.flush();
+                                }
+                            } catch (Exception e) {
+                                sendError(output, writeLock, request.id(), e.getMessage());
+                            }
+                        });
+                    } catch (RejectedExecutionException e) {
+                        sendError(output, writeLock, request.id(), "native chunk capture queue is full");
+                    }
+                }
+            } catch (Exception e) {
+                if (running) {
+                    System.err.printf("[servermesh] native chunk TCP disconnected shard=%s: %s%n",
+                            shardId, e.getMessage());
+                }
+            } finally {
+                active = null;
+            }
+            if (running) {
+                try { Thread.sleep(1500L); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void sendError(DataOutputStream output, Object lock, long requestId, String reason) {
+        try {
+            synchronized (lock) {
+                NativeChunkDataProtocol.writeResponse(output, requestId, null,
+                        reason == null || reason.isBlank() ? "unknown chunk capture failure" : reason);
+                output.flush();
+            }
+        } catch (IOException ignored) {
+            // Socket disconnect will trigger a reconnect, with no fallback to HTTP.
+        }
+    }
+
+    @Override
+    public void close() {
+        running = false;
+        Socket socket = active;
+        if (socket != null) {
+            try { socket.close(); } catch (IOException ignored) {}
+        }
+        if (connector != null) connector.interrupt();
+        workers.shutdownNow();
+    }
+}

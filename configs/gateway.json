@@ -12,7 +12,11 @@
     "profileId": "main-world",
     "revision": "r1",
     "minecraftVersion": "1.21.7",
-    "dimensions": []
+    "dimensions": [],
+    "bootstrap": {
+      "enabled": false,
+      "shardSecrets": {}
+    }
   },
   "nodeTransport": "http-json",
   "chunkSnapshotBinaryTransportEnabled": false,

@@ -21,6 +21,7 @@ import com.servermesh.common.routing.RegionBounds;
 import com.servermesh.common.routing.ShardRoute;
 import com.servermesh.gateway.authority.AuthorityRouter;
 import com.servermesh.gateway.config.GatewayConfig;
+import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
 import com.servermesh.gateway.player.GatewayPlayerSnapshots;
 import com.servermesh.gateway.player.PlayerDimensionManager;
@@ -134,6 +135,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
     private final ShardHealthMonitor healthMonitor;
     private final AuthorityRouter authorityRouter;
     private final PlayerDimensionManager playerDimensions;
+    private volatile ChunkStreamDiagnostics chunkStreamDiagnostics;
 
     /** Session currently allowed to receive movement, commands, and relay state. */
     private final Map<UUID, BackendSession> sessions = new ConcurrentHashMap<>();
@@ -167,6 +169,10 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         this.healthMonitor = Objects.requireNonNull(healthMonitor, "healthMonitor");
         this.authorityRouter = Objects.requireNonNull(authorityRouter, "authorityRouter");
         this.playerDimensions = Objects.requireNonNull(playerDimensions, "playerDimensions");
+    }
+
+    public void setChunkStreamDiagnostics(ChunkStreamDiagnostics diagnostics) {
+        this.chunkStreamDiagnostics = diagnostics;
     }
 
     public void playerReady(Player player) {
@@ -1581,6 +1587,11 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
             if (!isActiveSession(state) || state.closing.get() || !state.frontend.isOnline()) return;
             try {
+                ChunkStreamDiagnostics diagnostics = chunkStreamDiagnostics;
+                if (diagnostics != null) {
+                    diagnostics.observe(state.frontend, playerDimensions.dimension(state.frontend), target,
+                            "paper-teleport-request:" + reason);
+                }
                 var future = state.frontend.teleport(target);
                 if (future == null) {
                     if (afterApplied != null) afterApplied.run();

@@ -10,6 +10,14 @@ import java.util.List;
 public final class GatewayConfig {
     public String listenHost = "0.0.0.0";
     public int listenPort = 25565;
+
+    /**
+     * "mojang" (default): authenticated Minecraft Java accounts, with online-mode
+     * encryption and Mojang session server validation before any Player is created.
+     * "offline-local": unverified developer sessions, only when listening on loopback.
+     * Paper private backends remain online-mode=false and require admission tickets.
+     */
+    public String playerAuthenticationMode = "mojang";
     public double spawnX = -8.5;
     public double spawnY = 82.0;
     public double spawnZ = 0.5;

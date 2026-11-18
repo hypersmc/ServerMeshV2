@@ -3,6 +3,7 @@ package com.servermesh.nodeapi.transport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.node.MeshNodeStatus;
+import com.servermesh.nodeapi.MeshNodeEndpoints;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -17,6 +18,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Supplier;
 
@@ -47,6 +52,15 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
     private final Object writeLock = new Object();
     private volatile BufferedWriter activeWriter;
     private final ScheduledExecutorService executor;
+    // Prewarming may load hundreds of Paper chunks. Keep it off the JSONL
+    // read/status loop, with a bounded queue and one prewarm worker per shard.
+    private final ThreadPoolExecutor prewarmExecutor = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(8),
+            runnable -> {
+                Thread thread = new Thread(runnable, "servermesh-persistent-prewarm");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
     private volatile boolean running;
 
     public PersistentNodeStatusClient(ObjectMapper mapper,
@@ -163,6 +177,18 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
         String requestId = envelope.path("messageId").asText("");
         String operation = envelope.path("operation").asText("");
         JsonNode body = envelope.path("body");
+        if (MeshNodeEndpoints.PREWARM_CHUNKS.equals(operation)) {
+            try {
+                prewarmExecutor.execute(() -> handleRequestAndReply(writer, requestId, operation, body));
+            } catch (RejectedExecutionException saturated) {
+                sendError(writer, requestId, "prewarm queue full");
+            }
+            return;
+        }
+        handleRequestAndReply(writer, requestId, operation, body);
+    }
+
+    private void handleRequestAndReply(BufferedWriter writer, String requestId, String operation, JsonNode body) throws Exception {
         try {
             if (requestHandler == null) {
                 throw new IllegalStateException("persistent request/reply is not enabled on this node");
@@ -178,6 +204,13 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
             error.put("type", e.getClass().getSimpleName());
             send(writer, "REPLY", requestId, false, error);
         }
+    }
+
+    private void sendError(BufferedWriter writer, String requestId, String message) throws Exception {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("message", message);
+        error.put("type", "PrewarmQueueRejected");
+        send(writer, "REPLY", requestId, false, error);
     }
 
     private Map<String, Object> helloBody() {
@@ -229,5 +262,6 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
     public void close() {
         running = false;
         executor.shutdownNow();
+        prewarmExecutor.shutdownNow();
     }
 }

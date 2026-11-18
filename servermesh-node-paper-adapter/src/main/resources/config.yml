@@ -83,6 +83,14 @@ persistentTransport:
   gatewayPort: 25700
   statusIntervalMillis: 500
 
+# Optional native TCP bulk chunk data. Uses a second outbound connection to the
+# SAME gateway private transport allocation (25700); no new port/HTTP endpoint.
+# Gateway must enable chunkSnapshotBinaryTransportEnabled and use the same secret.
+# Generate a strong random secret: openssl rand -hex 32 (never commit the real value).
+nativeChunkTransport:
+  enabled: false
+  sharedSecret: ""
+
 # Push real Paper/world-originated block changes to the gateway over persistent transport.
 # This is what makes Paper-side plugin/world changes visible to gateway-connected clients without
 # waiting for a full chunk reload.

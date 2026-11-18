@@ -98,8 +98,8 @@ public final class NativeChunkDataClient implements AutoCloseable {
                 authenticatedAtNanos = System.nanoTime();
                 phase = "reading requests";
                 active = socket;
-                System.out.printf("[servermesh] native binary chunk TCP connected shard=%s gateway=%s:%d%n",
-                        shardId, host, port);
+                timingLog.accept("[servermesh] native binary chunk TCP connected shard="
+                        + shardId + " gateway=" + host + ":" + port);
 
                 Object writeLock = new Object();
                 // Capture can block on Paper's main thread; encoding must not
@@ -114,6 +114,7 @@ public final class NativeChunkDataClient implements AutoCloseable {
                         final long receivedAt = timing ? System.nanoTime() : 0L;
                         boolean accepted = pipeline.submit(
                                 () -> {
+                                    if (socket.isClosed()) throw new IOException("native chunk session closed");
                                     long captureStartedAt = timing ? System.nanoTime() : 0L;
                                     ChunkSnapshot snapshot = snapshots.get(new ChunkSnapshotRequest(
                                             request.dimension(), request.chunkX(), request.chunkZ()));
@@ -121,6 +122,7 @@ public final class NativeChunkDataClient implements AutoCloseable {
                                     return new CapturedChunk(snapshot, captureStartedAt, capturedAt);
                                 },
                                 captured -> {
+                                    if (socket.isClosed()) throw new IOException("native chunk session closed");
                                     long encodeStartedAt = timing ? System.nanoTime() : 0L;
                                     byte[] encoded = ChunkSnapshotBinaryCodec.encode(captured.snapshot(), mapper);
                                     long encodedAt = timing ? System.nanoTime() : 0L;

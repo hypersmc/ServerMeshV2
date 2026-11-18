@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.node.MeshNodeStatus;
 import com.servermesh.common.world.NativeChunkDataProtocol;
+import com.servermesh.common.world.BootstrapProfileProtocol;
+import com.servermesh.gateway.provision.GatewayBootstrapProfiles;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -85,6 +87,7 @@ public final class PersistentTransportServer implements AutoCloseable {
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private volatile PushHandler pushHandler;
     private volatile NativeChunkDataServer nativeChunks;
+    private volatile GatewayBootstrapProfiles bootstrapProfiles;
     private volatile boolean running;
     private ServerSocket serverSocket;
 
@@ -97,6 +100,10 @@ public final class PersistentTransportServer implements AutoCloseable {
 
     public void setNativeChunkDataServer(NativeChunkDataServer nativeChunks) {
         this.nativeChunks = nativeChunks;
+    }
+
+    public void setBootstrapProfiles(GatewayBootstrapProfiles bootstrapProfiles) {
+        this.bootstrapProfiles = bootstrapProfiles;
     }
 
     public void setPushHandler(PushHandler pushHandler) {
@@ -186,6 +193,19 @@ public final class PersistentTransportServer implements AutoCloseable {
                 // Magic already consumed. The binary channel uses an independent
                 // TCP session while sharing our one private Pterodactyl allocation.
                 nativeServer.serve(socket, input);
+                return;
+            }
+            if (prefix == BootstrapProfileProtocol.MAGIC) {
+                GatewayBootstrapProfiles bootstrap = bootstrapProfiles;
+                if (bootstrap == null) {
+                    socket.close();
+                    return;
+                }
+                try (socket) {
+                    // One authenticated request and response; bound all socket reads.
+                    socket.setSoTimeout(5000);
+                    bootstrap.serve(socket);
+                }
                 return;
             }
             input.unread(signature);

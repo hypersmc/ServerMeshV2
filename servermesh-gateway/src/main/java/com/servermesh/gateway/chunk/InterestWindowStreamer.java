@@ -29,6 +29,7 @@ public final class InterestWindowStreamer implements AutoCloseable {
     private final MeshNodeClient shardClient;
     private final ShardHealthMonitor healthMonitor;
     private final GatewayDimensionInstances instances;
+    private final ChunkStreamDiagnostics diagnostics;
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     // Relight after Paper-backed chunks finish arriving, not during generation or
     // on the Minestom tick thread. A single worker avoids overlapping expensive
@@ -45,6 +46,12 @@ public final class InterestWindowStreamer implements AutoCloseable {
     }
 
     public InterestWindowStreamer(GatewayConfig config, RegionDirectory directory, MeshNodeClient shardClient, ShardHealthMonitor healthMonitor, GatewayDimensionInstances instances) {
+        this(config, directory, shardClient, healthMonitor, instances, null);
+    }
+
+    public InterestWindowStreamer(GatewayConfig config, RegionDirectory directory, MeshNodeClient shardClient, ShardHealthMonitor healthMonitor,
+                                  GatewayDimensionInstances instances, ChunkStreamDiagnostics diagnostics) {
+        this.diagnostics = diagnostics;
         this.config = config;
         this.directory = directory;
         this.shardClient = shardClient;
@@ -57,14 +64,19 @@ public final class InterestWindowStreamer implements AutoCloseable {
     }
 
     public void update(UUID playerId, String dimension, Pos position) {
+        update(playerId, dimension, position, "unspecified");
+    }
+
+    public void update(UUID playerId, String dimension, Pos position, String reason) {
         String normalizedDimension = MeshDimension.normalize(dimension);
         int centerChunkX = Math.floorDiv((int) Math.floor(position.x()), 16);
         int centerChunkZ = Math.floorDiv((int) Math.floor(position.z()), 16);
         String windowKey = playerId + ":" + normalizedDimension + ":" + centerChunkX + ":" + centerChunkZ;
         if (!requestedWindows.add(windowKey)) return;
+        if (diagnostics != null) diagnostics.window(playerId, normalizedDimension, position, reason);
 
         executor.submit(() -> {
-            prewarmShards(normalizedDimension, position);
+            prewarmShards(playerId, normalizedDimension, position);
             loadGatewayChunks(normalizedDimension, centerChunkX, centerChunkZ);
         });
     }
@@ -86,12 +98,13 @@ public final class InterestWindowStreamer implements AutoCloseable {
         requestedWindows.removeIf(key -> key.startsWith(prefix));
     }
 
-    private void prewarmShards(String dimension, Pos position) {
+    private void prewarmShards(UUID playerId, String dimension, Pos position) {
         PrewarmChunksRequest request = new PrewarmChunksRequest(dimension, position.x(), position.z(), config.prewarmRadiusChunks);
         for (ShardRoute shard : directory.shards(dimension)) {
             if (!healthMonitor.isOnline(shard.shardId())) {
                 continue;
             }
+            if (diagnostics != null) diagnostics.prewarm(playerId, dimension, shard.shardId(), position);
             shardClient.prewarm(shard, request);
         }
     }

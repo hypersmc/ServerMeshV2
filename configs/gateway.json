@@ -11,6 +11,7 @@
   "chunkSnapshotBinaryTransportEnabled": false,
   "nativeChunkTransportSharedSecret": "",
   "nativeChunkTransportTimeoutMillis": 8000,
+  "chunkStreamDiagnosticsEnabled": false,
   "backendPlayerSessionsEnabled": true,
   "backendPlayerSessionShardIds": ["overworld-main-east", "overworld-main-west", "nether-main-east"],
   "backendPlayerCommandRoutingEnabled": true,

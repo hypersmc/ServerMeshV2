@@ -79,7 +79,7 @@ public final class WorldProfileGuard {
         if (shard == null) return Verdict.deny("missing shard");
         String shardId = shard.shardId();
         if (!registry.isFresh(shardId, heartbeatTimeoutMillis)) {
-            return Verdict.deny("missing or stale authenticated-network STATUS with world identity");
+            return Verdict.deny("missing or stale persistent STATUS with world identity");
         }
         MeshNodeStatus status = registry.status(shardId).orElse(null);
         if (status == null || status.worldIdentity() == null) {

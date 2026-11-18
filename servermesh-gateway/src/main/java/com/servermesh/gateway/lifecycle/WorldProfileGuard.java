@@ -52,10 +52,10 @@ public final class WorldProfileGuard {
             throw new IllegalArgumentException("worldProfile.dimensions must define every routed dimension");
         }
         for (WorldProfileSettings.Dimension dimension : profile.dimensions) {
-            if (dimension == null || blank(dimension.dimension) || dimension.seed == null
-                    || blank(dimension.environment) || blank(dimension.generator)
+            if (dimension == null || blank(dimension.dimension) || dimension.seed == null || dimension.minY == null || dimension.maxY == null
+                    || dimension.minY >= dimension.maxY || blank(dimension.environment) || blank(dimension.generator)
                     || dimension.enabledDatapacks == null) {
-                throw new IllegalArgumentException("worldProfile dimension needs dimension, seed, environment, generator and enabledDatapacks");
+                throw new IllegalArgumentException("worldProfile dimension needs dimension, seed, minY, maxY, environment, generator and enabledDatapacks");
             }
             String key = MeshDimension.normalize(dimension.dimension);
             if (expected.putIfAbsent(key, dimension) != null) {
@@ -100,6 +100,10 @@ public final class WorldProfileGuard {
         }
         if (wanted.seed.longValue() != actual.seed()) {
             return Verdict.deny("world seed expected=" + wanted.seed + " actual=" + actual.seed());
+        }
+        if (wanted.minY.intValue() != actual.minY() || wanted.maxY.intValue() != actual.maxY()) {
+            return Verdict.deny("world build height expected=" + wanted.minY + ".." + wanted.maxY
+                    + " actual=" + actual.minY() + ".." + actual.maxY());
         }
         if (!wanted.environment.equals(actual.environment())) {
             return Verdict.deny("world environment expected=" + wanted.environment + " actual=" + actual.environment());

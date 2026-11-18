@@ -22,6 +22,7 @@ import com.servermesh.gateway.node.NodeClientFactory;
 import com.servermesh.gateway.node.PersistentNodeRegistry;
 import com.servermesh.gateway.node.PersistentRequestReplyMeshNodeClient;
 import com.servermesh.gateway.node.PersistentTransportServer;
+import com.servermesh.gateway.node.NativeChunkDataServer;
 import com.servermesh.gateway.player.GatewayPlayerSnapshots;
 import com.servermesh.gateway.player.PlayerDimensionManager;
 import com.servermesh.gateway.player.PlayerFallDamageRouter;
@@ -78,18 +79,35 @@ public final class MeshGatewayServer {
         PlayerDimensionManager playerDimensionManager = new PlayerDimensionManager(config);
         RegionDirectory directory = new RegionDirectory(config.shards);
 
+        if (config.chunkSnapshotBinaryTransportEnabled
+                && (!config.persistentTransportEnabled || !config.persistentTransportRequestReplyEnabled)) {
+            throw new IllegalArgumentException("native chunk data requires persistent mesh transport and request/reply enabled");
+        }
         PersistentNodeRegistry persistentRegistry = new PersistentNodeRegistry();
         PersistentTransportServer persistentTransport = null;
+        NativeChunkDataServer nativeChunkData = null;
         if (config.persistentTransportEnabled) {
             persistentTransport = new PersistentTransportServer(MAPPER, persistentRegistry, config.persistentTransportHost, config.persistentTransportPort);
+            if (config.chunkSnapshotBinaryTransportEnabled) {
+                nativeChunkData = new NativeChunkDataServer(
+                        config.nativeChunkTransportSharedSecret,
+                        java.util.Set.copyOf(config.shards.stream().map(route -> route.shardId()).toList()),
+                        MAPPER);
+                persistentTransport.setNativeChunkDataServer(nativeChunkData);
+            }
             persistentTransport.start();
         }
 
         MeshNodeClient baseShardClient = NodeClientFactory.create(config, MAPPER);
         MeshNodeClient shardClient = baseShardClient;
         if (config.persistentTransportEnabled && config.persistentTransportRequestReplyEnabled && persistentTransport != null) {
-            shardClient = new PersistentRequestReplyMeshNodeClient(MAPPER, baseShardClient, persistentTransport, config);
+            shardClient = new PersistentRequestReplyMeshNodeClient(MAPPER, baseShardClient, persistentTransport,
+                    config, nativeChunkData);
             System.out.println("[gateway] persistent request/reply enabled for small node operations; HTTP remains fallback/debug");
+            if (config.chunkSnapshotBinaryTransportEnabled) {
+                System.out.printf("[gateway] native binary chunk TCP enabled on %s:%d (separate data socket)%n",
+                        config.persistentTransportHost, config.persistentTransportPort);
+            }
         }
 
         String buildVersion = ServerMeshBuild.version();

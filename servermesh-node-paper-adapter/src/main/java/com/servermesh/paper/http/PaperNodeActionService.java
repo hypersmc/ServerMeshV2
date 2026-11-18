@@ -146,11 +146,12 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
                 .map(pack -> pack.getName()).sorted().distinct().toList();
         WorldIdentity next = new WorldIdentity(
                 Bukkit.getMinecraftVersion(), config().dimension,
-                loaded.getEnvironment().name(), loaded.getSeed(), generator, datapacks);
+                loaded.getEnvironment().name(), loaded.getSeed(), loaded.getMinHeight(), loaded.getMaxHeight(),
+                generator, datapacks);
         if (!next.equals(worldIdentity)) {
-            System.out.printf("[paper-adapter] loaded world identity shard=%s version=%s dimension=%s environment=%s seed=%d generator=%s datapacks=%s%n",
+            System.out.printf("[paper-adapter] loaded world identity shard=%s version=%s dimension=%s environment=%s seed=%d buildHeight=%d..%d generator=%s datapacks=%s%n",
                     config().shardId, next.minecraftVersion(), next.dimension(), next.environment(),
-                    next.seed(), next.generator(), next.enabledDatapacks());
+                    next.seed(), next.minY(), next.maxY(), next.generator(), next.enabledDatapacks());
         }
         worldIdentity = next;
     }

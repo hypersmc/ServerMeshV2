@@ -32,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -78,6 +79,13 @@ public final class ShardHealthMonitor implements AutoCloseable {
         thread.setDaemon(true);
         return thread;
     });
+    private static final int MAX_PENDING_CHUNK_REPAIRS = 512;
+    private final ScheduledExecutorService chunkRepairScheduler = Executors.newScheduledThreadPool(2, r -> {
+        Thread thread = new Thread(r, "servermesh-failed-chunk-repair");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Set<String> pendingChunkRepairs = ConcurrentHashMap.newKeySet();
     private final Map<String, State> stateByShard = new ConcurrentHashMap<>();
     private final Map<String, Integer> consecutiveHealthFailures = new ConcurrentHashMap<>();
     private final Map<String, Integer> consecutiveHealthSuccesses = new ConcurrentHashMap<>();
@@ -596,6 +604,68 @@ public final class ShardHealthMonitor implements AutoCloseable {
         });
     }
 
+    /**
+     * Failed initial chunk generation must never become permanent diagnostic
+     * terrain. Minestom caches a generated chunk even if Generator#generate
+     * throws, so schedule an authoritative overwrite once the snapshot can
+     * be obtained. At most one pending repair per chunk; retry work does
+     * not run on the health monitor's own scheduler or the Minestom tick.
+     */
+    public void scheduleTransientChunkRepair(ShardRoute shard, int chunkX, int chunkZ, String failure) {
+        String key = shard.shardId() + ":" + chunkX + ":" + chunkZ;
+        if (pendingChunkRepairs.contains(key)) return;
+        if (pendingChunkRepairs.size() >= MAX_PENDING_CHUNK_REPAIRS) {
+            System.err.printf("[gateway] chunk repair queue full shard=%s chunk=%d,%d"
+                            + " (no fake terrain was written; repair must be retried on shard recovery)%n",
+                    shard.shardId(), chunkX, chunkZ);
+            return;
+        }
+        if (!pendingChunkRepairs.add(key)) return;
+        System.err.printf("[gateway] deferred authoritative chunk repair shard=%s chunk=%d,%d cause=%s%n",
+                shard.shardId(), chunkX, chunkZ, failure);
+        scheduleChunkRepair(shard, chunkX, chunkZ, key, 1, 400L);
+    }
+
+    private void scheduleChunkRepair(ShardRoute shard, int chunkX, int chunkZ,
+                                     String key, int attempt, long delayMillis) {
+        try {
+            chunkRepairScheduler.schedule(() -> {
+                if (!isOnline(shard.shardId())
+                        || directory.ownerForChunkIfInBounds(shard.dimension(), chunkX, chunkZ)
+                                .filter(owner -> owner.shardId().equals(shard.shardId())).isEmpty()) {
+                    // Shard recovery already rewrites all interested/loaded
+                    // chunks; never apply snapshots from an unavailable owner.
+                    pendingChunkRepairs.remove(key);
+                    return;
+                }
+                try {
+                    ChunkSnapshot snapshot = shardClient.chunkSnapshot(shard, chunkX, chunkZ);
+                    if (!isOnline(shard.shardId())) {
+                        pendingChunkRepairs.remove(key);
+                        return;
+                    }
+                    // This reuses the existing post-load Minestom snapshot
+                    // rewrite and viewer-resend path, so a cached empty chunk
+                    // is repaired instead of staying empty indefinitely.
+                    applyAuthoritativeSnapshot(snapshot, "transient-chunk-repair");
+                    pendingChunkRepairs.remove(key);
+                    System.out.printf("[gateway] repaired transient chunk shard=%s chunk=%d,%d attempts=%d%n",
+                            shard.shardId(), chunkX, chunkZ, attempt);
+                } catch (Exception failure) {
+                    if (attempt == 1 || attempt % 10 == 0) {
+                        System.err.printf("[gateway] deferred chunk repair retry shard=%s chunk=%d,%d attempt=%d"
+                                        + " cause=%s%n",
+                                shard.shardId(), chunkX, chunkZ, attempt, failure.getMessage());
+                    }
+                    scheduleChunkRepair(shard, chunkX, chunkZ, key, attempt + 1,
+                            Math.min(5000L, delayMillis * 2L));
+                }
+            }, delayMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException closed) {
+            pendingChunkRepairs.remove(key);
+        }
+    }
+
     public void logUnavailableChunkOnce(String shardId, int chunkX, int chunkZ) {
         String key = shardId + ":" + chunkX + ":" + chunkZ;
         if (offlineLogThrottle.add(key)) {
@@ -607,5 +677,7 @@ public final class ShardHealthMonitor implements AutoCloseable {
     @Override
     public void close() {
         scheduler.shutdownNow();
+        chunkRepairScheduler.shutdownNow();
+        pendingChunkRepairs.clear();
     }
 }

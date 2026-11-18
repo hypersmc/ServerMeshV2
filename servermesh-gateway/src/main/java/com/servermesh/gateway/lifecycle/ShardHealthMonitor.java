@@ -644,13 +644,25 @@ public final class ShardHealthMonitor implements AutoCloseable {
                         pendingChunkRepairs.remove(key);
                         return;
                     }
-                    // This reuses the existing post-load Minestom snapshot
-                    // rewrite and viewer-resend path, so a cached empty chunk
-                    // is repaired instead of staying empty indefinitely.
-                    applyAuthoritativeSnapshot(snapshot, "transient-chunk-repair");
-                    pendingChunkRepairs.remove(key);
-                    System.out.printf("[gateway] repaired transient chunk shard=%s chunk=%d,%d attempts=%d%n",
-                            shard.shardId(), chunkX, chunkZ, attempt);
+                    // Commit only on the Minestom instance tick and only
+                    // while this shard remains authoritative/online.
+                    applyTransientRepairSnapshot(shard, snapshot).whenComplete((committed, error) -> {
+                        if (error != null) {
+                            if (attempt == 1 || attempt % 10 == 0) {
+                                System.err.printf("[gateway] chunk repair apply retry shard=%s chunk=%d,%d"
+                                                + " attempt=%d cause=%s%n",
+                                        shard.shardId(), chunkX, chunkZ, attempt, error.getMessage());
+                            }
+                            scheduleChunkRepair(shard, chunkX, chunkZ, key, attempt + 1,
+                                    Math.min(5000L, delayMillis * 2L));
+                        } else {
+                            pendingChunkRepairs.remove(key);
+                            if (Boolean.TRUE.equals(committed)) {
+                                System.out.printf("[gateway] repaired transient chunk shard=%s chunk=%d,%d"
+                                                + " attempts=%d%n", shard.shardId(), chunkX, chunkZ, attempt);
+                            }
+                        }
+                    });
                 } catch (Exception failure) {
                     if (attempt == 1 || attempt % 10 == 0) {
                         System.err.printf("[gateway] deferred chunk repair retry shard=%s chunk=%d,%d attempt=%d"
@@ -664,6 +676,57 @@ public final class ShardHealthMonitor implements AutoCloseable {
         } catch (RejectedExecutionException closed) {
             pendingChunkRepairs.remove(key);
         }
+    }
+
+    private java.util.concurrent.CompletableFuture<Boolean> applyTransientRepairSnapshot(
+            ShardRoute shard, ChunkSnapshot snapshot) {
+        java.util.concurrent.CompletableFuture<Boolean> result = new java.util.concurrent.CompletableFuture<>();
+        InstanceContainer instance = instances.instance(shard.dimension());
+        instance.scheduleNextTick(inst -> {
+            if (!isOnline(shard.shardId())) {
+                result.complete(false);
+                return;
+            }
+            Chunk current = inst.getChunk(snapshot.chunkX(), snapshot.chunkZ());
+            if (current != null) {
+                try {
+                    applyRepairToLoadedChunk(shard, snapshot, current);
+                    result.complete(true);
+                } catch (Throwable error) {
+                    result.completeExceptionally(error);
+                }
+                return;
+            }
+            // The first generator may still be finishing. Wait for the same
+            // chunk to enter the Minestom cache, then update on a tick.
+            inst.loadChunk(snapshot.chunkX(), snapshot.chunkZ())
+                    .whenComplete((chunk, error) -> {
+                        if (error != null) {
+                            result.completeExceptionally(error);
+                            return;
+                        }
+                        inst.scheduleNextTick(tick -> {
+                            if (!isOnline(shard.shardId())) {
+                                result.complete(false);
+                                return;
+                            }
+                            try {
+                                applyRepairToLoadedChunk(shard, snapshot, chunk);
+                                result.complete(true);
+                            } catch (Throwable applyError) {
+                                result.completeExceptionally(applyError);
+                            }
+                        });
+                    });
+        });
+        return result;
+    }
+
+    private void applyRepairToLoadedChunk(ShardRoute shard, ChunkSnapshot snapshot, Chunk chunk) {
+        if (!isOnline(shard.shardId())) return;
+        blockEntityStore.applySnapshot(snapshot);
+        ChunkSnapshotApplier.rewriteChunkFromSnapshot(chunk, snapshot);
+        forceSendChunkToInterestedPlayers(shard.dimension(), chunk);
     }
 
     public void logUnavailableChunkOnce(String shardId, int chunkX, int chunkZ) {

@@ -16,6 +16,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
+import java.util.zip.CheckedOutputStream;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
@@ -25,7 +28,7 @@ import java.util.zip.InflaterInputStream;
  * ServerMesh's first versioned binary wire format for full semantic chunk snapshots.
  *
  * Frame: magic(4), version(1), compression(1), DEFLATE(BEST_SPEED, nowrap=true)
- * payload. The payload uses per-chunk block-state and biome palettes, local x/z
+ * payload, raw-data CRC32(4). The payload uses per-chunk block-state and biome palettes, local x/z
  * positions, zigzag-encoded signed y coordinates, and varint palette indices.
  * Existing block-entity JSON is preserved for a lossless compatibility bridge.
  *
@@ -69,9 +72,10 @@ public final class ChunkSnapshotBinaryCodec {
         header.writeByte(VERSION);
         header.writeByte(COMPRESSION_DEFLATE);
         Deflater compressor = new Deflater(Deflater.BEST_SPEED, true);
+        CRC32 checksum = new CRC32();
         try {
             try (DataOutputStream out = new DataOutputStream(
-                    new DeflaterOutputStream(bytes, compressor, 8192))) {
+                    new CheckedOutputStream(new DeflaterOutputStream(bytes, compressor, 8192), checksum))) {
                 writeString(out, snapshot.shardId());
                 writeString(out, snapshot.dimension());
                 out.writeInt(snapshot.chunkX());
@@ -113,12 +117,13 @@ public final class ChunkSnapshotBinaryCodec {
         } finally {
             compressor.end();
         }
+        header.writeInt((int) checksum.getValue());
         if (bytes.size() > MAX_WIRE_BYTES) throw new IOException("chunk snapshot exceeds binary wire size limit");
         return bytes.toByteArray();
     }
 
     public static ChunkSnapshot decode(byte[] bytes, ObjectMapper mapper) throws IOException {
-        if (mapper == null || bytes == null || bytes.length < 7 || bytes.length > MAX_WIRE_BYTES) {
+        if (mapper == null || bytes == null || bytes.length < 11 || bytes.length > MAX_WIRE_BYTES) {
             throw new IOException("invalid binary chunk frame size");
         }
         DataInputStream header = new DataInputStream(new ByteArrayInputStream(bytes));
@@ -129,10 +134,13 @@ public final class ChunkSnapshotBinaryCodec {
             throw new IOException("unsupported binary chunk version/compression " + version + "/" + compression);
         }
 
-        try (DataInputStream in = new DataInputStream(
+        int checksumOffset = bytes.length - 4;
+        int expectedChecksum = java.nio.ByteBuffer.wrap(bytes, checksumOffset, 4).getInt();
+        CheckedInputStream checked = new CheckedInputStream(
                 new BoundedInputStream(new InflaterInputStream(
-                        new ByteArrayInputStream(bytes, 6, bytes.length - 6),
-                        new Inflater(true)), MAX_DECODED_BYTES))) {
+                        new ByteArrayInputStream(bytes, 6, bytes.length - 10),
+                        new Inflater(true)), MAX_DECODED_BYTES), new CRC32());
+        try (DataInputStream in = new DataInputStream(checked)) {
             String shardId = readString(in);
             String dimension = readString(in);
             int chunkX = in.readInt();
@@ -178,6 +186,9 @@ public final class ChunkSnapshotBinaryCodec {
                 }
             }
             if (in.read() != -1) throw new IOException("unexpected trailing binary chunk payload");
+            if ((int) checked.getChecksum().getValue() != expectedChecksum) {
+                throw new IOException("binary chunk CRC mismatch");
+            }
             return new ChunkSnapshot(shardId, dimension, chunkX, chunkZ, layers, blocks, entities, biomes);
         } catch (RuntimeException e) {
             throw new IOException("invalid binary chunk payload", e);

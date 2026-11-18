@@ -1,7 +1,6 @@
 package com.servermesh.gateway.provision;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.servermesh.common.routing.ShardRoute;
@@ -276,8 +275,15 @@ public final class PaperShardProvisioner {
             throw new IOException("server.properties changed after preflight; rerun a dry-run");
         }
 
-        // Preserve an original copy before the atomic server.properties update.
-        Files.copy(plan.serverProperties(), backup);
+        // The original properties file may contain RCON or query secrets.
+        // Create a private backup, not a world-readable copied file.
+        if (Files.getFileStore(plan.serverProperties()).supportsFileAttributeView("posix")) {
+            Files.createFile(backup, PosixFilePermissions.asFileAttribute(
+                    PosixFilePermissions.fromString("rw-------")));
+        } else {
+            Files.createFile(backup);
+        }
+        Files.writeString(backup, plan.originalProperties(), StandardCharsets.UTF_8);
         Path temporary = Files.createTempFile(plan.paperDir(), ".servermesh-props-", ".tmp");
         try {
             if (Files.getFileStore(plan.serverProperties()).supportsFileAttributeView("posix")) {

@@ -8,6 +8,7 @@ import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.paper.config.PaperNodeConfig;
 
 import org.bukkit.Chunk;
+import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.plugin.Plugin;
@@ -42,6 +43,10 @@ public final class PaperChunkSnapshotService {
     private final AtomicLong cacheHits = new AtomicLong();
     private final AtomicLong cacheMisses = new AtomicLong();
     private final AtomicLong dirtyInvalidations = new AtomicLong();
+    private final AtomicLong uncachedBuildCount = new AtomicLong();
+    private final AtomicLong uncachedBuildNanos = new AtomicLong();
+    private final AtomicLong totalSkippedLayers = new AtomicLong();
+    private final AtomicLong totalProbedBlocks = new AtomicLong();
 
     public PaperChunkSnapshotService(
             Plugin plugin,
@@ -120,23 +125,62 @@ public final class PaperChunkSnapshotService {
         List<BlockEntitySnapshot> blockEntities = new ArrayList<>();
         List<ChunkBiome> biomes = new ArrayList<>();
 
-        for (int y = minY; y <= maxYInclusive; y++) {
-            for (int lx = 0; lx < 16; lx++) {
-                for (int lz = 0; lz < 16; lz++) {
-                    org.bukkit.block.Block block = chunk.getBlock(lx, y, lz);
-                    Material material = block.getType();
-                    if (!material.isAir()) {
-                        blocks.add(new ChunkBlock(baseX + lx, y, baseZ + lz, blockDataKey(block)));
-                        BlockEntitySnapshot blockEntity = blockEntitySnapshotProvider.snapshot(block);
-                        if (blockEntity != null) {
-                            blockEntities.add(blockEntity);
+        // Section metadata is read on Paper's sync runner. Bukkit's section
+        // indices are relative to the world minimum Y (not signed block Y / 16).
+        // The full original scan remains available via config for rollback.
+        final long startedAtNanos = System.nanoTime();
+        ChunkSnapshot sectionSnapshot = config.chunkSnapshotSkipEmptySections
+                ? chunk.getChunkSnapshot(false, false, false) : null;
+        List<ChunkSectionScanPlan.Span> spans = sectionSnapshot == null
+                ? ChunkSectionScanPlan.full(minY, maxYInclusive)
+                : ChunkSectionScanPlan.nonEmpty(world.getMinHeight(), minY, maxYInclusive,
+                        sectionSnapshot::isSectionEmpty);
+        int scannedLayers = 0;
+        for (ChunkSectionScanPlan.Span span : spans) {
+            scannedLayers += span.blockLayers();
+            for (int y = span.minY(); y <= span.maxYInclusive(); y++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    for (int lz = 0; lz < 16; lz++) {
+                        // Snapshot palette lookup avoids allocating a Bukkit Block
+                        // for every air cell. Non-air cells are read from live Paper
+                        // state as before, preserving BlockData and block entities.
+                        org.bukkit.block.Block block = sectionSnapshot == null
+                                ? chunk.getBlock(lx, y, lz) : null;
+                        Material material = sectionSnapshot == null
+                                ? block.getType() : sectionSnapshot.getBlockType(lx, y, lz);
+                        if (!material.isAir()) {
+                            if (block == null) block = chunk.getBlock(lx, y, lz);
+                            blocks.add(new ChunkBlock(baseX + lx, y, baseZ + lz, blockDataKey(block)));
+                            BlockEntitySnapshot blockEntity = blockEntitySnapshotProvider.snapshot(block);
+                            if (blockEntity != null) {
+                                blockEntities.add(blockEntity);
+                            }
                         }
                     }
                 }
             }
         }
+        // Biomes are not block sections; keep every sample, including sky/cave
+        // sections which contained no solid blocks.
         collectBiomeSamples(world, baseX, baseZ, minY, maxYInclusive, biomes);
-        return new ChunkSnapshot(config.shardId, config.dimension, chunkX, chunkZ, List.of(), blocks, blockEntities, biomes);
+        long elapsedNanos = System.nanoTime() - startedAtNanos;
+        long built = uncachedBuildCount.incrementAndGet();
+        long nanosTotal = uncachedBuildNanos.addAndGet(elapsedNanos);
+        long skippedLayersTotal = totalSkippedLayers.addAndGet(
+                Math.max(0, maxYInclusive - minY + 1 - scannedLayers));
+        long probesTotal = totalProbedBlocks.addAndGet(scannedLayers * 256L);
+        if (built % 128L == 0L) {
+            plugin.getLogger().info("snapshot scan shard=" + config.shardId
+                    + " mode=" + (sectionSnapshot == null ? "legacy" : "section-aware")
+                    + " built=" + built
+                    + " avgCaptureMs=" + String.format(java.util.Locale.ROOT, "%.2f",
+                            (double) nanosTotal / (double) built / 1_000_000D)
+                    + " avgSkippedYLayers=" + (skippedLayersTotal / built)
+                    + " avgProbedBlocks=" + (probesTotal / built)
+                    + " cacheHits=" + cacheHits.get() + " cacheMisses=" + cacheMisses.get());
+        }
+        return new ChunkSnapshot(config.shardId, config.dimension, chunkX, chunkZ,
+                List.of(), blocks, blockEntities, biomes);
     }
 
 

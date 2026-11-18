@@ -26,7 +26,8 @@ final class NativeSnapshotBlockScanner {
                 for (int lx = 0; lx < 16; lx++) {
                     for (int lz = 0; lz < 16; lz++) {
                         Material material = palette.getBlockType(lx, y, lz);
-                        if (!material.isAir()) {
+                        if (material != Material.AIR && material != Material.CAVE_AIR
+                                && material != Material.VOID_AIR) {
                             blocks.add(new ChunkBlock(xBase + lx, y, zBase + lz,
                                     palette.getBlockData(lx, y, lz).getAsString(false)));
                         }

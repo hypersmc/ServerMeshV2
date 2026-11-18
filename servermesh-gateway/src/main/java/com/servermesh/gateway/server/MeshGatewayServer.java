@@ -9,6 +9,7 @@ import com.servermesh.gateway.backend.BackendPlayerSessionManager;
 import com.servermesh.gateway.block.BlockEntityStore;
 import com.servermesh.gateway.block.PaperLiveBlockBridge;
 import com.servermesh.gateway.chunk.InterestWindowStreamer;
+import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.config.GatewayConfig;
 import com.servermesh.gateway.security.GatewayPlayerAuthentication;
 import com.servermesh.gateway.entity.EntityStreamManager;
@@ -122,6 +123,7 @@ public final class MeshGatewayServer {
         String buildVersion = ServerMeshBuild.version();
         System.out.println("[gateway] ServerMeshV2 build version=" + buildVersion);
         MinecraftServer server = MinecraftServer.init();
+        ChunkStreamDiagnostics chunkDiagnostics = new ChunkStreamDiagnostics(config);
         // Minestom verifies the Mojang session during LOGIN, before any
         // AsyncPlayerConfigurationEvent, PlayerSpawnEvent, or persisted state access.
         GatewayPlayerAuthentication.enable(playerAuthMode);
@@ -133,12 +135,13 @@ public final class MeshGatewayServer {
 
         BlockEntityStore blockEntityStore = new BlockEntityStore();
         ShardHealthMonitor healthMonitor = new ShardHealthMonitor(config, directory, shardClient, persistentRegistry, meshInstances, playerDimensionManager, blockEntityStore);
-        meshInstances.installGenerators(directory, shardClient, healthMonitor, blockEntityStore);
+        meshInstances.installGenerators(directory, shardClient, healthMonitor, blockEntityStore, chunkDiagnostics);
 
-        InterestWindowStreamer streamer = new InterestWindowStreamer(config, directory, shardClient, healthMonitor, meshInstances);
+        InterestWindowStreamer streamer = new InterestWindowStreamer(config, directory, shardClient, healthMonitor, meshInstances, chunkDiagnostics);
         AuthorityRouter authorityRouter = new AuthorityRouter(config, directory, shardClient, healthMonitor, playerDimensionManager);
         BackendPlayerSessionManager backendPlayerSessions = new BackendPlayerSessionManager(
                 config, directory, shardClient, healthMonitor, authorityRouter, playerDimensionManager);
+        backendPlayerSessions.setChunkStreamDiagnostics(chunkDiagnostics);
         BlockInteractionRouter blockInteractionRouter = new BlockInteractionRouter(config, directory, shardClient, healthMonitor, meshInstances, blockEntityStore, playerDimensionManager);
         EntityStreamManager entityStreamManager = new EntityStreamManager(
                 config, directory, shardClient, healthMonitor, meshInstances, playerDimensionManager,
@@ -200,6 +203,7 @@ public final class MeshGatewayServer {
             String dimension = initialPlayerDimension(config, playerPersistenceStore, player, playerDimensionManager);
             playerDimensionManager.setDimension(player, dimension);
             Pos spawn = spawnForPlayer(config, playerPersistenceStore, player);
+            chunkDiagnostics.observe(player, dimension, spawn, "configuration-target");
             boolean holdBeforeSpawn = safeJoinManager.shouldSpawnInHold(player, dimension, spawn);
             event.setSpawningInstance(holdBeforeSpawn
                     ? meshInstances.holdInstance(dimension)
@@ -218,6 +222,7 @@ public final class MeshGatewayServer {
             String dimension = initialPlayerDimension(config, playerPersistenceStore, player, playerDimensionManager);
             playerDimensionManager.setDimension(player, dimension);
             Pos spawn = spawnForPlayer(config, playerPersistenceStore, player);
+            chunkDiagnostics.observe(player, dimension, spawn, "first-spawn-selected");
             logInitialLocationSelection(config, playerPersistenceStore, player, dimension, spawn);
             InitialPlayerMode mode = initialPlayerMode(config, playerPersistenceStore, player);
             GatewayPlayerSnapshots.applyGameMode(player, mode.gameMode(), mode.allowFlying(), mode.flying());
@@ -269,7 +274,7 @@ public final class MeshGatewayServer {
                 return;
             }
             portalEntityProjectionManager.recordLivePlayerPose(player, next);
-            streamer.update(player.getUuid(), playerDimensionManager.dimension(player), next);
+            streamer.update(player.getUuid(), playerDimensionManager.dimension(player), next, "accepted-movement");
             authorityRouter.playerMoved(player, next, event.isOnGround());
             backendPlayerSessions.playerMoved(player, next, event.isOnGround());
             portalPreviewManager.update(player, next);
@@ -383,6 +388,7 @@ public final class MeshGatewayServer {
             portalEntityProjectionManager.playerLeft(event.getPlayer());
             portalPreviewManager.clear(event.getPlayer());
             safeJoinManager.playerLeft(event.getPlayer());
+            chunkDiagnostics.playerLeft(event.getPlayer().getUuid());
             playerDimensionManager.remove(event.getPlayer());
         });
 
@@ -470,7 +476,7 @@ public final class MeshGatewayServer {
                                             PlayerVisibilityManager playerVisibilityManager,
                                             PlayerPersistenceStore playerPersistenceStore,
                                             PlayerDimensionManager playerDimensionManager) {
-        streamer.update(player.getUuid(), dimension, spawn);
+        streamer.update(player.getUuid(), dimension, spawn, "initial-spawn");
         InstanceContainer spawnInstance = meshInstances.instance(dimension);
         spawnInstance.loadChunk(spawn.chunkX(), spawn.chunkZ()).join();
         if (player.getInstance() != spawnInstance) {

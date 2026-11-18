@@ -155,7 +155,7 @@ public final class ChunkStreamDiagnostics implements AutoCloseable {
         if (!enabled) return;
         ShardCounters stats = counters.computeIfAbsent(shardId, ignored -> new ShardCounters());
         stats.successes.increment();
-        reportIfDue(shardId, stats);
+        reportIfDue(shardId, stats, false);
     }
 
     public void failed(String shardId, String message) {
@@ -166,7 +166,7 @@ public final class ChunkStreamDiagnostics implements AutoCloseable {
         } else {
             stats.otherFailures.increment();
         }
-        reportIfDue(shardId, stats);
+        reportIfDue(shardId, stats, false);
     }
 
     private static void reportIfDue(String shard, ShardCounters stats, boolean force) {

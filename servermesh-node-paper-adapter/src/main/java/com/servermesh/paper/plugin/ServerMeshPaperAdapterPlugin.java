@@ -189,6 +189,10 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 entities,
                 liveDeltas,
                 portals);
+        // Capture Bukkit world metadata on the server thread; shard STATUS reads
+        // an immutable copy instead of making off-thread Bukkit API calls.
+        nodeActions.refreshWorldIdentity();
+        Bukkit.getScheduler().runTaskTimer(this, nodeActions::refreshWorldIdentity, 20L, 20L);
         try {
             startHttpApi();
         } catch (Exception e) {

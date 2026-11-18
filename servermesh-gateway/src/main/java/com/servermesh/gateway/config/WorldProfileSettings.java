@@ -18,6 +18,8 @@ public final class WorldProfileSettings {
     public static final class Dimension {
         public String dimension = "minecraft:overworld";
         public Long seed = null;
+        public Integer minY = null;
+        public Integer maxY = null;
         public String environment = "NORMAL";
         public String generator = "vanilla";
         /** Sorted enabled pack names, including vanilla/builtin packs. */

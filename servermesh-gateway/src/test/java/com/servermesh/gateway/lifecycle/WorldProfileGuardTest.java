@@ -1,0 +1,114 @@
+package com.servermesh.gateway.lifecycle;
+
+import com.servermesh.common.node.MeshNodeStatus;
+import com.servermesh.common.routing.RegionBounds;
+import com.servermesh.common.routing.ShardRoute;
+import com.servermesh.common.world.WorldIdentity;
+import com.servermesh.gateway.config.WorldProfileSettings;
+import com.servermesh.gateway.node.PersistentNodeRegistry;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class WorldProfileGuardTest {
+    private static final ShardRoute EAST = new ShardRoute("east", "http://127.0.0.1:1",
+            new RegionBounds(0, 100, -100, 100));
+
+    private static WorldProfileSettings profile() {
+        WorldProfileSettings config = new WorldProfileSettings();
+        config.enabled = true;
+        config.profileId = "world";
+        config.revision = "r1";
+        config.minecraftVersion = "1.21.7";
+        WorldProfileSettings.Dimension dim = new WorldProfileSettings.Dimension();
+        dim.dimension = "minecraft:overworld";
+        dim.seed = -123456789L;
+        dim.environment = "NORMAL";
+        dim.generator = "vanilla";
+        dim.enabledDatapacks = List.of("vanilla", "file/custom-worldgen");
+        config.dimensions = List.of(dim);
+        return config;
+    }
+
+    private static WorldIdentity identity(String version, long seed, String environment,
+                                          String generator, List<String> packs) {
+        return new WorldIdentity(version, "minecraft:overworld", environment,
+                seed, generator, packs);
+    }
+
+    private static WorldIdentity correct() {
+        return identity("1.21.7", -123456789L, "NORMAL", "vanilla",
+                List.of("file/custom-worldgen", "vanilla"));
+    }
+
+    private static void status(PersistentNodeRegistry registry, WorldIdentity identity) {
+        registry.update(new MeshNodeStatus("east", "minecraft:overworld", "paper-adapter", "now",
+                0, 0, 0, 0, 0, 0, 0, 0L, 0L, 0L,
+                List.of(), List.of(), List.of(), List.of(), identity));
+    }
+
+    private static WorldProfileGuard guard(WorldProfileSettings config,
+                                           PersistentNodeRegistry registry) {
+        return new WorldProfileGuard(config, registry, "1.21.7", List.of(EAST), 3000L);
+    }
+
+    @Test
+    void matchingRealWorldIdentityIsAcceptedRegardlessOfDatapackOrdering() {
+        PersistentNodeRegistry registry = new PersistentNodeRegistry();
+        status(registry, correct());
+        assertTrue(guard(profile(), registry).check(EAST).compatible());
+    }
+
+    @Test
+    void missingOrOldNodeIdentityFailsClosedEvenWithAHealthyStatus() {
+        PersistentNodeRegistry registry = new PersistentNodeRegistry();
+        WorldProfileGuard guard = guard(profile(), registry);
+        assertFalse(guard.check(EAST).compatible());
+        status(registry, null);
+        assertTrue(guard.check(EAST).reason().contains("does not publish"));
+    }
+
+    @Test
+    void everyObservedWorldMismatchIsRejected() {
+        PersistentNodeRegistry registry = new PersistentNodeRegistry();
+        WorldProfileGuard guard = guard(profile(), registry);
+        List<WorldIdentity> wrong = List.of(
+                identity("1.21.8", -123456789L, "NORMAL", "vanilla", List.of("vanilla", "file/custom-worldgen")),
+                identity("1.21.7", -123456788L, "NORMAL", "vanilla", List.of("vanilla", "file/custom-worldgen")),
+                identity("1.21.7", -123456789L, "NETHER", "vanilla", List.of("vanilla", "file/custom-worldgen")),
+                identity("1.21.7", -123456789L, "NORMAL", "my.generator.Plugin", List.of("vanilla", "file/custom-worldgen")),
+                identity("1.21.7", -123456789L, "NORMAL", "vanilla", List.of("vanilla"))
+        );
+        for (WorldIdentity actual : wrong) {
+            status(registry, actual);
+            assertFalse(guard.check(EAST).compatible(), "must reject " + actual);
+        }
+    }
+
+    @Test
+    void rejectsMisconfiguredProfilesBeforeListening() {
+        WorldProfileSettings settings = profile();
+        settings.dimensions.get(0).seed = null;
+        assertThrows(IllegalArgumentException.class,
+                () -> guard(settings, new PersistentNodeRegistry()));
+        settings = profile();
+        settings.minecraftVersion = "1.21.8";
+        WorldProfileSettings mismatch = settings;
+        assertThrows(IllegalArgumentException.class,
+                () -> guard(mismatch, new PersistentNodeRegistry()));
+        settings = profile();
+        settings.dimensions = List.of();
+        WorldProfileSettings missing = settings;
+        assertThrows(IllegalArgumentException.class,
+                () -> guard(missing, new PersistentNodeRegistry()));
+    }
+
+    @Test
+    void disabledModePreservesLegacyHttpAndDemoCompatibility() {
+        WorldProfileSettings settings = new WorldProfileSettings();
+        PersistentNodeRegistry registry = new PersistentNodeRegistry();
+        assertTrue(guard(settings, registry).check(EAST).compatible());
+    }
+}

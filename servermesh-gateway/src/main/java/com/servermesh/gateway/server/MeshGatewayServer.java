@@ -10,6 +10,7 @@ import com.servermesh.gateway.block.BlockEntityStore;
 import com.servermesh.gateway.block.PaperLiveBlockBridge;
 import com.servermesh.gateway.chunk.InterestWindowStreamer;
 import com.servermesh.gateway.config.GatewayConfig;
+import com.servermesh.gateway.security.GatewayPlayerAuthentication;
 import com.servermesh.gateway.entity.EntityStreamManager;
 import com.servermesh.gateway.entity.PortalEntityProjectionManager;
 import com.servermesh.gateway.interaction.BlockInteractionRouter;
@@ -76,6 +77,8 @@ public final class MeshGatewayServer {
         // stopping Minestom, then close backend sessions and private listeners.
         System.setProperty("minestom.shutdown-on-signal", "false");
         GatewayConfig config = loadConfig();
+        // Validate public authentication policy before binding any mesh listeners.
+        String playerAuthMode = GatewayPlayerAuthentication.validate(config);
         PlayerPersistenceStore playerPersistenceStore = new PlayerPersistenceStore(config);
         PlayerDimensionManager playerDimensionManager = new PlayerDimensionManager(config);
         RegionDirectory directory = new RegionDirectory(config.shards);
@@ -119,6 +122,9 @@ public final class MeshGatewayServer {
         String buildVersion = ServerMeshBuild.version();
         System.out.println("[gateway] ServerMeshV2 build version=" + buildVersion);
         MinecraftServer server = MinecraftServer.init();
+        // Minestom verifies the Mojang session during LOGIN, before any
+        // AsyncPlayerConfigurationEvent, PlayerSpawnEvent, or persisted state access.
+        GatewayPlayerAuthentication.enable(playerAuthMode);
         MinecraftServer.setBrandName("ServerMesh Gateway " + buildVersion);
 
         InstanceManager instanceManager = MinecraftServer.getInstanceManager();

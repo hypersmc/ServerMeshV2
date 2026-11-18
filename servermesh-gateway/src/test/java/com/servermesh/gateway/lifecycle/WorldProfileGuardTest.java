@@ -25,6 +25,8 @@ class WorldProfileGuardTest {
         WorldProfileSettings.Dimension dim = new WorldProfileSettings.Dimension();
         dim.dimension = "minecraft:overworld";
         dim.seed = -123456789L;
+        dim.minY = -64;
+        dim.maxY = 320;
         dim.environment = "NORMAL";
         dim.generator = "vanilla";
         dim.enabledDatapacks = List.of("vanilla", "file/custom-worldgen");
@@ -35,7 +37,7 @@ class WorldProfileGuardTest {
     private static WorldIdentity identity(String version, long seed, String environment,
                                           String generator, List<String> packs) {
         return new WorldIdentity(version, "minecraft:overworld", environment,
-                seed, generator, packs);
+                seed, -64, 320, generator, packs);
     }
 
     private static WorldIdentity correct() {

@@ -13,6 +13,7 @@ import com.servermesh.paper.blockentity.PaperBlockEntityService;
 import com.servermesh.paper.chunk.PaperChunkSnapshotService;
 import com.servermesh.paper.command.TestBlocksCommand;
 import com.servermesh.paper.config.PaperNodeConfig;
+import com.servermesh.paper.config.PaperConfigMigration;
 import com.servermesh.paper.entity.PaperEntityService;
 import com.servermesh.paper.event.PaperWorldEventListener;
 import com.servermesh.paper.http.PaperHttpRouteRegistrar;
@@ -75,6 +76,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        PaperConfigMigration.audit(this);
         reloadLocalConfig();
         players = new PaperPlayerAuthorityService(
                 () -> config,

@@ -179,6 +179,19 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## Container Bootstrap (0.2.6.12)
+
+ServerMesh now ships a standalone `servermesh-bootstrap.jar` for Java 21+
+Paper hosts. After one-time Pterodactyl/Docker startup configuration, the
+launcher fetches a signed shard-scoped world profile from Gateway's existing
+private mesh port 25700, safely stages **new** vanilla Overworld worlds before
+Paper's first boot, and then supervises the regular Paper JVM. No separate
+provisioning utility is needed for later restarts. It refuses to modify old
+worlds and cannot silently replace an already-generated seed.
+
+See [`docs/CONTAINER_BOOTSTRAP_0_2_6_12.md`](docs/CONTAINER_BOOTSTRAP_0_2_6_12.md)
+for setup, security, CLI arguments and Pterodactyl-specific instructions.
+
 ## World profile admission and new-shard provisioning (0.2.6.11)
 
 A Gateway World Profile can reject incompatible Paper shard seeds, Minecraft
@@ -212,6 +225,7 @@ After building, find the deployment-ready JARs under `dist/` using stable names:
 ```text
 dist/servermesh-gateway.jar
 dist/servermesh-node-paper-adapter.jar
+dist/servermesh-bootstrap.jar
 ```
 
 The standalone demo node is only bundled when you run `bash scripts/build-without-paper.sh`, which produces a gateway + demo-node bundle instead.

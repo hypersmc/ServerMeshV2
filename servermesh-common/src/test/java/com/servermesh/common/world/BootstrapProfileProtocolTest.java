@@ -21,6 +21,8 @@ class BootstrapProfileProtocolTest {
             CompletableFuture<Void> handled = CompletableFuture.runAsync(() -> {
                 try (Socket socket = server.accept()) {
                     socket.setSoTimeout(3000);
+                    assertEquals(BootstrapProfileProtocol.MAGIC,
+                            new java.io.DataInputStream(socket.getInputStream()).readInt());
                     String shard = BootstrapProfileProtocol.serve(socket,
                             Map.of("east", KEY), ignored -> PROFILE.getBytes(StandardCharsets.UTF_8));
                     assertEquals("east", shard);
@@ -41,6 +43,8 @@ class BootstrapProfileProtocolTest {
             CompletableFuture<Void> handled = CompletableFuture.runAsync(() -> {
                 try (Socket socket = server.accept()) {
                     socket.setSoTimeout(3000);
+                    assertEquals(BootstrapProfileProtocol.MAGIC,
+                            new java.io.DataInputStream(socket.getInputStream()).readInt());
                     assertThrows(java.io.IOException.class, () ->
                             BootstrapProfileProtocol.serve(socket, Map.of("east", KEY),
                                     ignored -> PROFILE.getBytes(StandardCharsets.UTF_8)));

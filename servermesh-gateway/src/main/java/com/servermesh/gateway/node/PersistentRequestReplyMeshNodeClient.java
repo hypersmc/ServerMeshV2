@@ -60,11 +60,13 @@ import java.util.concurrent.TimeoutException;
  * MeshNodeClient wrapper that prefers the persistent JSON-lines request/reply channel
  * for small control/gameplay operations and falls back to the HTTP client when needed.
  *
- * Chunks and block mutations intentionally stay on HTTP in this build because they can
- * carry large chunk snapshots. Those should move later with a compressed/binary payload.
+ * Chunk snapshots remain on the separate native data transport. Small operations
+ * use control TCP; large block mutation replies are opt-in until they can use
+ * dedicated binary frames without delaying control messages.
  */
 public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClient {
     private final MeshNodeClient fallback;
+    private final HttpMeshNodeClient sharedCacheClient;
     private final PersistentTransportServer transport;
     private final GatewayConfig config;
     private final Duration requestTimeout;
@@ -79,6 +81,7 @@ public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClien
                                          PersistentTransportServer transport,
                                          GatewayConfig config) {
         this.fallback = fallback;
+        this.sharedCacheClient = fallback instanceof HttpMeshNodeClient http ? http : null;
         this.transport = transport;
         this.config = config;
         this.requestTimeout = Duration.ofMillis(Math.max(100L, config.persistentTransportRequestTimeoutMillis));
@@ -96,7 +99,12 @@ public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClien
 
     @Override
     public void prewarm(ShardRoute shard, PrewarmChunksRequest request) {
-        fallback.prewarm(shard, request);
+        if (!config.persistentTransportUseForPrewarm) {
+            fallback.prewarm(shard, request);
+            return;
+        }
+        persistentFireAndForget(shard, MeshNodeEndpoints.PREWARM_CHUNKS, request,
+                () -> fallback.prewarm(shard, request));
     }
 
     @Override
@@ -139,7 +147,26 @@ public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClien
 
     @Override
     public BlockMutationResponse mutateBlock(ShardRoute shard, BlockMutationRequest request) throws IOException, InterruptedException {
-        return fallback.mutateBlock(shard, request);
+        if (!config.persistentTransportUseForBlockMutations || !canUsePersistent(shard)
+                || sharedCacheClient == null) {
+            return fallback.mutateBlock(shard, request);
+        }
+        // Register the request before issuing the mutation, preserving the existing
+        // out-of-order response guard for the shared gateway chunk cache.
+        sharedCacheClient.mutationIssued(shard, request);
+        // A timeout/disconnect after sending is ambiguous: Paper may already have
+        // changed the world. NEVER retry this mutation through HTTP.
+        try {
+            BlockMutationResponse response = transport.request(shard.shardId(),
+                    MeshNodeEndpoints.BLOCK_MUTATE, request, BlockMutationResponse.class,
+                    Duration.ofMillis(Math.max(requestTimeout.toMillis(),
+                            config.persistentTransportBlockMutationTimeoutMillis)));
+            sharedCacheClient.mutationCompleted(shard, request, response);
+            return response;
+        } catch (TimeoutException e) {
+            throw new IOException("persistent block mutation outcome uncertain for shard "
+                    + shard.shardId() + "; refusing HTTP replay", e);
+        }
     }
 
     @Override

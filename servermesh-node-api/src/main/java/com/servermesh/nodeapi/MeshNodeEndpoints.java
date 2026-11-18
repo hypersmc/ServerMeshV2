@@ -13,7 +13,6 @@ public final class MeshNodeEndpoints {
 
     public static final String HEALTH = "/health";
     public static final String CHUNK_SNAPSHOT = "/chunkSnapshot";
-    public static final String CHUNK_SNAPSHOT_BINARY = "/chunkSnapshotBinary";
     public static final String PREWARM_CHUNKS = "/prewarmChunks";
     public static final String AUTHORITY_PROMOTE = "/authority/promote";
     public static final String AUTHORITY_DEMOTE = "/authority/demote";

@@ -67,14 +67,19 @@ public final class NativeChunkDataClient implements AutoCloseable {
 
     private void loop() {
         while (running) {
+            String phase = "connecting";
+            long authenticatedAtNanos = -1L;
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress(host, port), 3000);
+                phase = "authenticating";
                 socket.setTcpNoDelay(true);
                 socket.setSoTimeout(10000); // authentication must finish promptly
                 DataInputStream input = new DataInputStream(socket.getInputStream());
                 DataOutputStream output = new DataOutputStream(socket.getOutputStream());
                 NativeChunkDataProtocol.clientHandshake(input, output, shardId, secret);
                 socket.setSoTimeout(0);
+                authenticatedAtNanos = System.nanoTime();
+                phase = "reading requests";
                 active = socket;
                 System.out.printf("[servermesh] native binary chunk TCP connected shard=%s gateway=%s:%d%n",
                         shardId, host, port);
@@ -104,8 +109,20 @@ public final class NativeChunkDataClient implements AutoCloseable {
                 }
             } catch (Exception e) {
                 if (running) {
-                    System.err.printf("[servermesh] native chunk TCP disconnected shard=%s: %s%n",
-                            shardId, e.getMessage());
+                    long uptimeMillis = authenticatedAtNanos < 0L ? 0L
+                            : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - authenticatedAtNanos);
+                    String explanation = e.getMessage();
+                    if (explanation == null || explanation.isBlank()) {
+                        explanation = e instanceof java.io.EOFException
+                                ? (authenticatedAtNanos < 0L
+                                        ? "connection closed before authentication completed"
+                                        : "gateway closed the native chunk stream")
+                                : "(no exception message)";
+                    }
+                    System.err.printf(
+                            "[servermesh] native chunk TCP disconnected shard=%s gateway=%s:%d phase=%s uptimeMs=%d cause=%s: %s; retrying%n",
+                            shardId, host, port, phase, uptimeMillis,
+                            e.getClass().getSimpleName(), explanation);
                 }
             } finally {
                 active = null;

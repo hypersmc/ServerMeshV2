@@ -167,6 +167,9 @@ public final class PersistentTransportServer implements AutoCloseable {
 
     private void handle(Socket socket) {
         try {
+            // Bound the initial protocol preamble to avoid idle connections
+            // occupying unlimited transport handler threads.
+            socket.setSoTimeout(10000);
             PushbackInputStream input = new PushbackInputStream(socket.getInputStream(), 4);
             byte[] signature = input.readNBytes(4);
             if (signature.length != 4) {
@@ -186,6 +189,7 @@ public final class PersistentTransportServer implements AutoCloseable {
                 return;
             }
             input.unread(signature);
+            socket.setSoTimeout(0); // legacy JSON-lines is long-lived
             handleJson(socket, input);
         } catch (IOException e) {
             System.err.printf("[gateway] transport session failed: %s%n", e.getMessage());

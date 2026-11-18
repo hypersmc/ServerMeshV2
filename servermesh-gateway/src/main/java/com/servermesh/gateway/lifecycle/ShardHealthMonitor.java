@@ -71,6 +71,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
     private final RegionDirectory directory;
     private final MeshNodeClient shardClient;
     private final PersistentNodeRegistry persistentRegistry;
+    private final WorldProfileGuard worldProfileGuard;
+    private final Map<String, String> reportedProfileRejects = new ConcurrentHashMap<>();
     private final GatewayDimensionInstances instances;
     private final PlayerDimensionManager playerDimensions;
     private final BlockEntityStore blockEntityStore;
@@ -115,6 +117,9 @@ public final class ShardHealthMonitor implements AutoCloseable {
         this.directory = Objects.requireNonNull(directory, "directory");
         this.shardClient = Objects.requireNonNull(shardClient, "shardClient");
         this.persistentRegistry = persistentRegistry;
+        this.worldProfileGuard = new WorldProfileGuard(config.worldProfile, persistentRegistry,
+                net.minestom.server.MinecraftServer.VERSION_NAME, directory.shards(),
+                config.persistentTransportHeartbeatTimeoutMillis);
         this.instances = Objects.requireNonNull(instances, "instances");
         this.playerDimensions = playerDimensions;
         this.blockEntityStore = Objects.requireNonNull(blockEntityStore, "blockEntityStore");
@@ -143,7 +148,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
     }
 
     public boolean isOnline(String shardId) {
-        return stateByShard.getOrDefault(shardId, State.UNKNOWN) == State.ONLINE;
+        return stateByShard.getOrDefault(shardId, State.UNKNOWN) == State.ONLINE
+                && profileCompatible(shardId);
     }
 
     public boolean isOffline(String shardId) {
@@ -152,7 +158,20 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
     public boolean isUnavailable(String shardId) {
         State state = stateByShard.getOrDefault(shardId, State.UNKNOWN);
+        // A configured world profile is fail-closed, including before the
+        // first STATUS heartbeat and during disconnects/identity changes.
+        if (worldProfileGuard.enabled()) {
+            return state != State.ONLINE || !profileCompatible(shardId);
+        }
         return state == State.OFFLINE || state == State.RECOVERING;
+    }
+
+    private boolean profileCompatible(String shardId) {
+        if (!worldProfileGuard.enabled()) return true;
+        return directory.shards().stream()
+                .filter(shard -> shard.shardId().equals(shardId))
+                .findFirst().map(shard -> worldProfileGuard.check(shard).compatible())
+                .orElse(false);
     }
 
     public String stateName(String shardId) {
@@ -175,7 +194,7 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
     /** Direct probe with a caller-specific timeout, used by first-spawn preflight to avoid a long loading screen. */
     public boolean directProbe(ShardRoute shard, long timeoutMillis) {
-        if (shard == null) {
+        if (shard == null || !worldProfileGuard.check(shard).compatible()) {
             return false;
         }
         Duration timeout = Duration.ofMillis(Math.max(50L, timeoutMillis));
@@ -197,6 +216,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
 
     private boolean checkShardHealth(ShardRoute shard, Duration timeout) {
+        // Do not allow HTTP health to override a failed world identity check.
+        if (!worldProfileGuard.check(shard).compatible()) return false;
         try {
             if (config.persistentTransportEnabled && config.persistentTransportPreferredForHealth && persistentRegistry != null) {
                 long heartbeatTimeout = Math.max(500L, config.persistentTransportHeartbeatTimeoutMillis);
@@ -227,12 +248,28 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
         for (ShardRoute shard : directory.shards()) {
             String shardId = shard.shardId();
-            boolean healthy = checkShardHealth(shard, timeout);
+            WorldProfileGuard.Verdict profileVerdict = worldProfileGuard.check(shard);
+            if (!profileVerdict.compatible()) {
+                String prior = reportedProfileRejects.put(shardId, profileVerdict.reason());
+                if (!profileVerdict.reason().equals(prior)) {
+                    System.err.printf("[gateway] worldProfile REJECT shard=%s profile=%s revision=%s reason=%s%n",
+                            shardId, config.worldProfile.profileId, config.worldProfile.revision,
+                            profileVerdict.reason());
+                }
+            } else {
+                if (reportedProfileRejects.remove(shardId) != null) {
+                    System.out.printf("[gateway] worldProfile ACCEPT shard=%s profile=%s revision=%s%n",
+                            shardId, config.worldProfile.profileId, config.worldProfile.revision);
+                }
+            }
+            boolean healthy = profileVerdict.compatible() && checkShardHealth(shard, timeout);
             State previous = stateByShard.getOrDefault(shardId, State.UNKNOWN);
 
             if (!healthy) {
                 consecutiveHealthSuccesses.put(shardId, 0);
-                int failures = consecutiveHealthFailures.merge(shardId, 1, Integer::sum);
+                int failures = profileVerdict.compatible()
+                        ? consecutiveHealthFailures.merge(shardId, 1, Integer::sum)
+                        : failureThreshold;
 
                 // Paper can briefly stall /health while the main thread is generating/loading chunks.
                 // A single missed probe must not look like a crashed shard, or every block/chunk action

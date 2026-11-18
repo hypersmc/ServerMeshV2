@@ -123,11 +123,13 @@ public final class ChunkStreamDiagnostics {
         } else {
             if (distance <= streamRadius) stats.insideStreamWindow.increment();
             else stats.outsideStreamWindow.increment();
-            stats.maxDistance.accumulateAndGet(distance, Math::max);
-            if (distance >= streamRadius + 1) {
-                stats.outsideSample = String.format("%d,%d around=%s@%d,%d phase=%s distance=%d",
-                        chunkX, chunkZ, nearest.name(), nearest.chunkX(), nearest.chunkZ(),
-                        nearest.reason(), distance);
+            int previousMaximum = stats.maxDistance.getAndAccumulate(distance, Math::max);
+            // Only materialize a sample when we observe a new farthest chunk.
+            // Avoid formatting a string for every chunk on the hot generator path.
+            if (distance > streamRadius && distance > previousMaximum) {
+                stats.outsideSample = chunkX + "," + chunkZ + " around=" + nearest.name()
+                        + "@" + nearest.chunkX() + "," + nearest.chunkZ()
+                        + " phase=" + nearest.reason() + " distance=" + distance;
             }
         }
         reportIfDue(shardId, stats);

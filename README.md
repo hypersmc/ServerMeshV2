@@ -179,6 +179,20 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## World profile admission and new-shard provisioning (0.2.6.11)
+
+A Gateway World Profile can reject incompatible Paper shard seeds, Minecraft
+versions and observed generator/datapack settings before a shard joins the
+logical world. Use `/servermesh world` in-game for concise shard admission
+states. Enforcement remains disabled until explicitly configured.
+
+For a **new, never-generated** vanilla Overworld Paper shard, the dedicated
+offline `PaperShardProvisioner` command can stage the approved world seed in
+`server.properties` before first boot. It defaults to dry-run, refuses
+existing worlds and never rewrites `level.dat`. See
+[`docs/SHARD_PROVISIONING_0_2_6_11.md`](docs/SHARD_PROVISIONING_0_2_6_11.md)
+for prerequisites, the command and safety limitations.
+
 ## Build
 
 Requires Java 21 and Maven. The current project version is stored in `VERSION`; startup logs and versioned JAR names use the same value.

@@ -340,8 +340,25 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         String secret = getConfig().getString("nativeChunkTransport.sharedSecret", "");
         nativeChunkData = new NativeChunkDataClient(
                 config.shardId, config.gatewayTransportHost, config.gatewayTransportPort,
-                secret, MAPPER, nodeActions::chunkSnapshot, config.chunkPipelineTimingsEnabled,
-                getLogger()::info);
+                secret, MAPPER, new NativeChunkDataClient.SnapshotSupplier() {
+                    @Override
+                    public com.servermesh.common.world.ChunkSnapshot get(
+                            com.servermesh.common.world.ChunkSnapshotRequest request) throws Exception {
+                        return nodeActions.chunkSnapshot(request);
+                    }
+
+                    @Override
+                    public Object prepare(com.servermesh.common.world.ChunkSnapshotRequest request)
+                            throws Exception {
+                        return nodeActions.prepareNativeChunk(request);
+                    }
+
+                    @Override
+                    public com.servermesh.common.world.ChunkSnapshot complete(Object prepared) {
+                        return nodeActions.completeNativeChunk(
+                                (PaperChunkSnapshotService.PreparedNativeChunk) prepared);
+                    }
+                }, config.chunkPipelineTimingsEnabled, getLogger()::info);
         nativeChunkData.start();
         getLogger().info("Native chunk TCP enabled (separate connection to gateway "
                 + config.gatewayTransportHost + ":" + config.gatewayTransportPort + ")");

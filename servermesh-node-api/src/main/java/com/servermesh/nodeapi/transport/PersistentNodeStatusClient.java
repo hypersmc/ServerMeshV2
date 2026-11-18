@@ -179,7 +179,14 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
         JsonNode body = envelope.path("body");
         if (MeshNodeEndpoints.PREWARM_CHUNKS.equals(operation)) {
             try {
-                prewarmExecutor.execute(() -> handleRequestAndReply(writer, requestId, operation, body));
+                prewarmExecutor.execute(() -> {
+                    try {
+                        handleRequestAndReply(writer, requestId, operation, body);
+                    } catch (Exception e) {
+                        System.err.printf("[servermesh] prewarm TCP reply failed shard=%s: %s%n",
+                                shardId, e.getMessage());
+                    }
+                });
             } catch (RejectedExecutionException saturated) {
                 sendError(writer, requestId, "prewarm queue full");
             }

@@ -703,7 +703,7 @@ public final class PlayerSafeJoinManager implements ShardHealthMonitor.Listener,
         player.setInvulnerable("creative".equals(pending.gameMode) || "spectator".equals(pending.gameMode));
         GatewayPlayerSnapshots.applyGameMode(player, pending.gameMode, pending.allowFlying, pending.flying);
         streamer.clear(player.getUuid());
-        streamer.update(player.getUuid(), pending.dimension, pending.protectedPosition);
+        streamer.update(player.getUuid(), pending.dimension, pending.protectedPosition, "safe-join-release");
         authorityRouter.playerJoined(player, pending.protectedPosition);
         portalProjectionManager.recordLivePlayerPose(player, pending.protectedPosition);
         visibilityManager.playerJoined(player);

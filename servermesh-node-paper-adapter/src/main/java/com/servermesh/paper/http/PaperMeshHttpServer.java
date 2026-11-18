@@ -1,8 +1,6 @@
 package com.servermesh.paper.http;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.servermesh.common.world.ChunkSnapshot;
-import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -39,17 +37,6 @@ public final class PaperMeshHttpServer {
         public <T> T jsonBody(Class<T> type) throws IOException {
             return mapper.readValue(body, type);
         }
-
-    /** Encode after the Paper main-thread capture, on this HTTP worker. */
-    public void binaryChunkSnapshot(ChunkSnapshot snapshot) throws IOException {
-        byte[] bytes = ChunkSnapshotBinaryCodec.encode(snapshot, mapper);
-        exchange.getResponseHeaders().set("Content-Type", ChunkSnapshotBinaryCodec.CONTENT_TYPE);
-        responded = true;
-        exchange.sendResponseHeaders(200, bytes.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(bytes);
-        }
-    }
 
     public void json(Object value) throws IOException {
             jsonStatus(200, value);

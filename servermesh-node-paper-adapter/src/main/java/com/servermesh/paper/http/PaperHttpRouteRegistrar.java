@@ -109,6 +109,15 @@ public final class PaperHttpRouteRegistrar {
                 ctx.jsonStatus(404, Ack.fail(e.getMessage()));
             }
         });
+        // Binary serialization/compression happen on the HTTP executor,
+        // after chunk data has been captured safely on the Paper thread.
+        http.post(MeshNodeEndpoints.CHUNK_SNAPSHOT_BINARY, ctx -> {
+            try {
+                ctx.binaryChunkSnapshot(actions.chunkSnapshot(ctx.jsonBody(ChunkSnapshotRequest.class)));
+            } catch (IllegalArgumentException e) {
+                ctx.jsonStatus(404, Ack.fail(e.getMessage()));
+            }
+        });
         http.post(MeshNodeEndpoints.PREWARM_CHUNKS, ctx -> ctx.json(actions.prewarmChunks(ctx.jsonBody(PrewarmChunksRequest.class))));
 
         http.post(MeshNodeEndpoints.BLOCK_MUTATE, ctx -> {

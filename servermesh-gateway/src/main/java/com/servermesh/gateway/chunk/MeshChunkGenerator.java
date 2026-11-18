@@ -12,7 +12,6 @@ import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
 import com.servermesh.gateway.routing.RegionDirectory;
 import com.servermesh.nodeapi.MeshNodeClient;
 
-import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.generator.GenerationUnit;
 import net.minestom.server.instance.generator.Generator;
 
@@ -114,9 +113,12 @@ public final class MeshChunkGenerator implements Generator {
                 System.err.printf("[gateway] failed to stream chunk %d,%d from %s: %s%n",
                         chunkX, chunkZ, owner.shardId(), message);
             }
-            unit.modifier().fillHeight(0, 78, Block.STONE);
-            unit.modifier().fillHeight(78, 80, Block.DIRT);
-            unit.modifier().fillHeight(80, 81, Block.RED_CONCRETE);
+            // Minestom swallows generator exceptions and caches the result.
+            // Never replace unavailable authoritative data with fabricated
+            // stone/dirt/red-concrete terrain. Leave the chunk empty while
+            // a bounded, deduplicated retry repairs it from Paper, including
+            // a full chunk resend to nearby players.
+            healthMonitor.scheduleTransientChunkRepair(owner, chunkX, chunkZ, message);
         }
     }
 

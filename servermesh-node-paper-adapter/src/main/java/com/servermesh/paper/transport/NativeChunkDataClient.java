@@ -130,14 +130,14 @@ public final class NativeChunkDataClient implements AutoCloseable {
                                     }
                                     if (timing) {
                                         long sentAt = System.nanoTime();
-                                        stageTimings.record(captured.captureStartedAt() - receivedAt,
+                                        long count = stageTimings.record(
+                                                captured.captureStartedAt() - receivedAt,
                                                 captured.capturedAt() - captured.captureStartedAt(),
                                                 encodeStartedAt - captured.capturedAt(),
                                                 encodedAt - encodeStartedAt,
                                                 sentAt - encodedAt, sentAt - receivedAt);
                                         // Do not spam per-chunk queues; give one bounded
                                         // status sample alongside the stage averages.
-                                        long count = stageTimings.count();
                                         if (count > 0 && count % 128 == 0) {
                                             timingLog.accept("chunkpipeline shard=" + shardId
                                                     + " inFlight=" + pipeline.inFlight()

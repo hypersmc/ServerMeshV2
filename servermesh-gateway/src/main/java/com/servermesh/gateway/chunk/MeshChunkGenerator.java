@@ -79,7 +79,15 @@ public final class MeshChunkGenerator implements Generator {
         try {
             boolean timing = diagnostics != null && diagnostics.enabled();
             long startedAt = timing ? System.nanoTime() : 0L;
-            ChunkSnapshot snapshot = shardClient.chunkSnapshot(owner, chunkX, chunkZ);
+            ChunkFetchRetry.Result<ChunkSnapshot> result = ChunkFetchRetry.fetch(
+                    () -> shardClient.chunkSnapshot(owner, chunkX, chunkZ),
+                    () -> healthMonitor.isOnline(owner.shardId()));
+            ChunkSnapshot snapshot = result.value();
+            if (result.attempts() > 1) {
+                System.out.printf("[gateway] chunk fetch recovered after retry shard=%s"
+                                + " dimension=%s chunk=%d,%d attempts=%d%n",
+                        owner.shardId(), dimension, chunkX, chunkZ, result.attempts());
+            }
             long fetchedAt = timing ? System.nanoTime() : 0L;
             blockEntityStore.applySnapshot(snapshot);
             long entitiesAt = timing ? System.nanoTime() : 0L;
@@ -91,6 +99,7 @@ public final class MeshChunkGenerator implements Generator {
             }
             if (diagnostics != null) diagnostics.completed(owner.shardId());
         } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             String message = String.valueOf(e.getMessage());
             if (diagnostics != null) diagnostics.failed(owner.shardId(), message);
             if (isOutsideShardBounds(message)) {

@@ -97,7 +97,7 @@ public final class MeshGatewayServer {
                 nativeChunkData = new NativeChunkDataServer(
                         config.nativeChunkTransportSharedSecret,
                         java.util.Set.copyOf(config.shards.stream().map(route -> route.shardId()).toList()),
-                        MAPPER);
+                        MAPPER, config.chunkStreamDiagnosticsEnabled);
                 persistentTransport.setNativeChunkDataServer(nativeChunkData);
             }
             persistentTransport.start();

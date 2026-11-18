@@ -162,7 +162,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
         State state = stateByShard.getOrDefault(shardId, State.UNKNOWN);
         // A configured world profile is fail-closed, including before the
         // first STATUS heartbeat and during disconnects/identity changes.
-        if (worldProfileGuard.enabled()) {
+        ShardRoute route = routesByShardId.get(shardId);
+        if (worldProfileGuard.enforces(route)) {
             return state != State.ONLINE || !profileCompatible(shardId);
         }
         return state == State.OFFLINE || state == State.RECOVERING;
@@ -176,8 +177,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
     /** Human-readable admission status; never suggests a mismatched shard is online. */
     public String stateName(String shardId) {
-        if (worldProfileGuard.enabled()) {
-            ShardRoute route = routesByShardId.get(shardId);
+        ShardRoute route = routesByShardId.get(shardId);
+        if (worldProfileGuard.enforces(route)) {
             WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(route);
             if (!assessment.compatible()) {
                 return "world-" + assessment.status().name().toLowerCase(java.util.Locale.ROOT);

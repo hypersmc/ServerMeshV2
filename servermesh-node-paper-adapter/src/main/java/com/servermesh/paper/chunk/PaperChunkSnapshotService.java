@@ -207,25 +207,9 @@ public final class PaperChunkSnapshotService {
     public ChunkSnapshot completeNativeChunk(PreparedNativeChunk prepared) {
         if (prepared.cachedSnapshot() != null) return prepared.cachedSnapshot();
         long started = nativeAssemblyTimings.enabled() ? System.nanoTime() : 0L;
-        List<ChunkBlock> blocks = new ArrayList<>();
-        org.bukkit.ChunkSnapshot palette = prepared.palette();
-        List<ChunkSectionScanPlan.Span> spans = ChunkSectionScanPlan.nonEmpty(
-                prepared.worldMinY(), prepared.minY(), prepared.maxY(),
-                palette::isSectionEmpty);
-        for (ChunkSectionScanPlan.Span span : spans) {
-            for (int y = span.minY(); y <= span.maxYInclusive(); y++) {
-                for (int lx = 0; lx < 16; lx++) {
-                    for (int lz = 0; lz < 16; lz++) {
-                        Material material = palette.getBlockType(lx, y, lz);
-                        if (!material.isAir()) {
-                            blocks.add(new ChunkBlock((prepared.chunkX() << 4) + lx, y,
-                                    (prepared.chunkZ() << 4) + lz,
-                                    palette.getBlockData(lx, y, lz).getAsString(false)));
-                        }
-                    }
-                }
-            }
-        }
+        List<ChunkBlock> blocks = NativeSnapshotBlockScanner.scan(
+                prepared.palette(), prepared.chunkX(), prepared.chunkZ(),
+                prepared.worldMinY(), prepared.minY(), prepared.maxY());
         ChunkSnapshot snapshot = new ChunkSnapshot(prepared.shardId(), prepared.dimension(),
                 prepared.chunkX(), prepared.chunkZ(), List.of(), blocks,
                 prepared.blockEntities(), prepared.biomes());

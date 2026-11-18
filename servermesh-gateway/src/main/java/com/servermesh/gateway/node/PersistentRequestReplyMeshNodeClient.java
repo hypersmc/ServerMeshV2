@@ -66,7 +66,6 @@ import java.util.concurrent.TimeoutException;
 public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClient {
     private final MeshNodeClient fallback;
     private final PersistentTransportServer transport;
-    private final NativeChunkDataServer nativeChunks;
     private final GatewayConfig config;
     private final Duration requestTimeout;
     private final ExecutorService fireAndForget = Executors.newFixedThreadPool(4, runnable -> {
@@ -78,11 +77,9 @@ public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClien
     public PersistentRequestReplyMeshNodeClient(ObjectMapper mapper,
                                          MeshNodeClient fallback,
                                          PersistentTransportServer transport,
-                                         GatewayConfig config,
-                                         NativeChunkDataServer nativeChunks) {
+                                         GatewayConfig config) {
         this.fallback = fallback;
         this.transport = transport;
-        this.nativeChunks = nativeChunks;
         this.config = config;
         this.requestTimeout = Duration.ofMillis(Math.max(100L, config.persistentTransportRequestTimeoutMillis));
     }
@@ -94,12 +91,6 @@ public final class PersistentRequestReplyMeshNodeClient implements MeshNodeClien
 
     @Override
     public ChunkSnapshot chunkSnapshot(ShardRoute shard, int chunkX, int chunkZ) throws IOException, InterruptedException {
-        if (config.chunkSnapshotBinaryTransportEnabled) {
-            if (nativeChunks == null) throw new IOException("native chunk TCP has not been initialized");
-            // Native mode never silently retries HTTP on a missing/corrupt chunk:
-            // that would duplicate expensive Paper captures and hide faults.
-            return nativeChunks.request(shard, chunkX, chunkZ, config.nativeChunkTransportTimeoutMillis);
-        }
         return fallback.chunkSnapshot(shard, chunkX, chunkZ);
     }
 

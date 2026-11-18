@@ -3,11 +3,14 @@ package com.servermesh.gateway.node;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.node.MeshNodeStatus;
+import com.servermesh.common.world.NativeChunkDataProtocol;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.InputStream;
+import java.io.PushbackInputStream;
 import java.io.OutputStreamWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -81,6 +84,7 @@ public final class PersistentTransportServer implements AutoCloseable {
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private volatile PushHandler pushHandler;
+    private volatile NativeChunkDataServer nativeChunks;
     private volatile boolean running;
     private ServerSocket serverSocket;
 
@@ -89,6 +93,10 @@ public final class PersistentTransportServer implements AutoCloseable {
         this.registry = Objects.requireNonNull(registry, "registry");
         this.host = host == null || host.isBlank() ? "0.0.0.0" : host;
         this.port = port;
+    }
+
+    public void setNativeChunkDataServer(NativeChunkDataServer nativeChunks) {
+        this.nativeChunks = nativeChunks;
     }
 
     public void setPushHandler(PushHandler pushHandler) {
@@ -158,10 +166,38 @@ public final class PersistentTransportServer implements AutoCloseable {
     }
 
     private void handle(Socket socket) {
+        try {
+            PushbackInputStream input = new PushbackInputStream(socket.getInputStream(), 4);
+            byte[] signature = input.readNBytes(4);
+            if (signature.length != 4) {
+                socket.close();
+                return;
+            }
+            int prefix = java.nio.ByteBuffer.wrap(signature).getInt();
+            if (prefix == NativeChunkDataProtocol.MAGIC) {
+                NativeChunkDataServer nativeServer = nativeChunks;
+                if (nativeServer == null) {
+                    socket.close();
+                    return;
+                }
+                // Magic already consumed. The binary channel uses an independent
+                // TCP session while sharing our one private Pterodactyl allocation.
+                nativeServer.serve(socket, input);
+                return;
+            }
+            input.unread(signature);
+            handleJson(socket, input);
+        } catch (IOException e) {
+            System.err.printf("[gateway] transport session failed: %s%n", e.getMessage());
+            try { socket.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    private void handleJson(Socket socket, InputStream input) {
         String shardId = null;
         Session session = null;
         try (socket;
-             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+             BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
              BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
             String line;
             while (running && (line = reader.readLine()) != null) {
@@ -277,6 +313,7 @@ public final class PersistentTransportServer implements AutoCloseable {
             session.closeQuietly();
         }
         sessions.clear();
+        if (nativeChunks != null) nativeChunks.close();
         executor.shutdownNow();
     }
 }

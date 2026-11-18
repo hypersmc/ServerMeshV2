@@ -1,6 +1,6 @@
 # Native ServerMesh binary chunk transport v1 (experimental)
 
-Version: **0.2.6.6**. This PR is stacked on the 0.2.5.5 work in PR #5.
+Version: **0.2.6.7**. This PR is stacked on the 0.2.5.5 work in PR #5.
 
 This is a genuinely **non-HTTP** bulk chunk transport, not binary encoded
 into an HTTP response. A Paper shard establishes **two outgoing TCP sockets**
@@ -54,7 +54,7 @@ Keep this actual value out of Git, logs and public screenshots.
 
 ## Opt-in hosted setup
 
-Install both **0.2.6.6** JARs on Gateway, Paper West and Paper East from the
+Install both **0.2.6.7** JARs on Gateway, Paper West and Paper East from the
 same CI artifact. In gateway's `gateway.json`:
 
 ```json
@@ -90,7 +90,7 @@ This feature is **off by default**. To restore the known JSON chunk path, set
 `chunkSnapshotBinaryTransportEnabled: false` on the gateway and restart it.
 You may leave the Paper native socket enabled during a gateway-only rollback,
 but disabling it on Paper avoids unnecessary reconnect attempts. Native v1
-requires compatible 0.2.6.6 JARs; an old Paper adapter will not establish a
+requires compatible 0.2.6.7 JARs; an old Paper adapter will not establish a
 native channel.
 
 Other mesh operations still use the existing JSON-lines persistent transport

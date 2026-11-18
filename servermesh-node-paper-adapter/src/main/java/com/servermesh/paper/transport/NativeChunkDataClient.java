@@ -1,6 +1,7 @@
 package com.servermesh.paper.transport;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.servermesh.common.diagnostics.ChunkPipelineTimings;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
 import com.servermesh.common.world.ChunkSnapshotRequest;
@@ -35,6 +36,7 @@ public final class NativeChunkDataClient implements AutoCloseable {
     private final String secret;
     private final ObjectMapper mapper;
     private final SnapshotSupplier snapshots;
+    private final ChunkPipelineTimings stageTimings;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
             2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(48),
             task -> {
@@ -48,6 +50,11 @@ public final class NativeChunkDataClient implements AutoCloseable {
 
     public NativeChunkDataClient(String shardId, String host, int port, String secret,
                                  ObjectMapper mapper, SnapshotSupplier snapshots) {
+        this(shardId, host, port, secret, mapper, snapshots, false);
+    }
+
+    public NativeChunkDataClient(String shardId, String host, int port, String secret,
+                                 ObjectMapper mapper, SnapshotSupplier snapshots, boolean timingEnabled) {
         NativeChunkDataProtocol.validateSecret(secret);
         this.shardId = shardId;
         this.host = host;
@@ -55,6 +62,9 @@ public final class NativeChunkDataClient implements AutoCloseable {
         this.secret = secret;
         this.mapper = mapper;
         this.snapshots = snapshots;
+        this.stageTimings = new ChunkPipelineTimings(timingEnabled,
+                "paper-native", shardId, System.out::println,
+                "WorkerQueue", "SyncCaptureWall", "Encode", "WriteAndFlush", "Total");
     }
 
     public void start() {
@@ -88,16 +98,27 @@ public final class NativeChunkDataClient implements AutoCloseable {
                 while (running && !socket.isClosed()) {
                     NativeChunkDataProtocol.Request request = NativeChunkDataProtocol.readRequest(input);
                     try {
+                        final boolean timing = stageTimings.enabled();
+                        final long receivedAt = timing ? System.nanoTime() : 0L;
                         workers.execute(() -> {
+                            long workerAt = timing ? System.nanoTime() : 0L;
                             try {
-                                // actions.chunkSnapshot invokes Paper's synchronous
-                                // snapshot capture; encoding starts only after it returns.
+                                // actions.chunkSnapshot includes the wait for Bukkit's main
+                                // thread, its chunk acquisition, and its snapshot capture.
                                 ChunkSnapshot captured = snapshots.get(new ChunkSnapshotRequest(
                                         request.dimension(), request.chunkX(), request.chunkZ()));
+                                long capturedAt = timing ? System.nanoTime() : 0L;
                                 byte[] encoded = ChunkSnapshotBinaryCodec.encode(captured, mapper);
+                                long encodedAt = timing ? System.nanoTime() : 0L;
                                 synchronized (writeLock) {
                                     NativeChunkDataProtocol.writeResponse(output, request.id(), encoded, null);
                                     output.flush();
+                                }
+                                if (timing) {
+                                    long sentAt = System.nanoTime();
+                                    stageTimings.record(workerAt - receivedAt,
+                                            capturedAt - workerAt, encodedAt - capturedAt,
+                                            sentAt - encodedAt, sentAt - receivedAt);
                                 }
                             } catch (Exception e) {
                                 sendError(output, writeLock, request.id(), e.getMessage());

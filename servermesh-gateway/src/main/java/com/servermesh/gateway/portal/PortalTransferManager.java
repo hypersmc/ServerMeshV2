@@ -324,7 +324,7 @@ public final class PortalTransferManager {
             // Start the normal view-distance stream after the attach so the portal crossing is not
             // delayed by a full-radius target window load. The center chunk has already been asked
             // for above, and the rest continues asynchronously.
-            streamer.update(playerId, target, targetPosition);
+            streamer.update(playerId, target, targetPosition, "portal-transfer");
             persistenceStore.saveNow(player, targetOwner.shardId(), target, "portal-" + portalType);
             lastTransferMillis.put(playerId, System.currentTimeMillis());
             warmups.remove(playerId);

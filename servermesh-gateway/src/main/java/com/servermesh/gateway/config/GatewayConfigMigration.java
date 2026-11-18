@@ -47,7 +47,7 @@ public final class GatewayConfigMigration {
             // The preview contains a copy of private addresses and transport
             // secrets. Create it owner-only on POSIX filesystems.
             if (Files.getFileStore(source).supportsFileAttributeView("posix")) {
-                Files.createFile(preview, PosixFilePermissions.asFileAttribute("rw-------"));
+                Files.createFile(preview, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
             } else {
                 Files.createFile(preview);
             }

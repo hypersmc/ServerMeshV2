@@ -62,6 +62,7 @@ public final class PaperShardProvisioner {
             String minecraftVersion,
             long seed,
             List<String> enabledDatapacks,
+            String originalProperties,
             String proposedProperties,
             boolean profileEnforced
     ) {}
@@ -243,7 +244,8 @@ public final class PaperShardProvisioner {
         String proposed = withProperty(lines, "level-seed", Long.toString(expected.seed));
         return new Plan(dir, properties, manifest, shardId, world, dimension,
                 profile.profileId, profile.revision, profile.minecraftVersion,
-                expected.seed, packs, proposed, profile.enabled);
+                expected.seed, packs, Files.readString(properties, StandardCharsets.UTF_8), proposed,
+                profile.enabled);
     }
 
     /**
@@ -264,6 +266,14 @@ public final class PaperShardProvisioner {
         Path backup = plan.paperDir().resolve(BACKUP);
         if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("pre-provision backup already exists; refusing to overwrite");
+        }
+
+        // Reject a stale dry-run plan: no operator edits, symlink substitutions
+        // or unexpected process modifications may be overwritten.
+        if (!Files.isRegularFile(plan.serverProperties(), LinkOption.NOFOLLOW_LINKS)
+                || !Files.readString(plan.serverProperties(), StandardCharsets.UTF_8)
+                        .equals(plan.originalProperties())) {
+            throw new IOException("server.properties changed after preflight; rerun a dry-run");
         }
 
         // Preserve an original copy before the atomic server.properties update.

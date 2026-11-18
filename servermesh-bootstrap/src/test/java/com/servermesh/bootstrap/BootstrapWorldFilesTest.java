@@ -57,7 +57,7 @@ class BootstrapWorldFilesTest {
         Path conf = paperConfig();
         Path world = Files.createDirectory(dir.resolve("world"));
         Files.writeString(world.resolve("level.dat"), "keep-me");
-        Files.writeString(dir.resolve("server.properties"), "level-name=world\nlevel-seed=3\n");
+        Files.writeString(dir.resolve("server.properties"), "online-mode=false\nlevel-name=world\nlevel-seed=3\n");
         assertThrows(IOException.class, () ->
                 BootstrapWorldFiles.inspect(dir, conf, PROFILE, "test-east", 25702, false));
         BootstrapWorldFiles.Plan permitted = BootstrapWorldFiles.inspect(
@@ -65,7 +65,7 @@ class BootstrapWorldFilesTest {
         assertEquals(BootstrapWorldFiles.Kind.UNMANAGED_WORLD, permitted.kind());
         BootstrapWorldFiles.apply(permitted);
         assertEquals("keep-me", Files.readString(world.resolve("level.dat")));
-        assertEquals("level-name=world\nlevel-seed=3\n", Files.readString(dir.resolve("server.properties")));
+        assertEquals("online-mode=false\nlevel-name=world\nlevel-seed=3\n", Files.readString(dir.resolve("server.properties")));
     }
 
     @Test

@@ -329,7 +329,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         String secret = getConfig().getString("nativeChunkTransport.sharedSecret", "");
         nativeChunkData = new NativeChunkDataClient(
                 config.shardId, config.gatewayTransportHost, config.gatewayTransportPort,
-                secret, MAPPER, nodeActions::chunkSnapshot);
+                secret, MAPPER, nodeActions::chunkSnapshot, config.chunkPipelineTimingsEnabled);
         nativeChunkData.start();
         getLogger().info("Native chunk TCP enabled (separate connection to gateway "
                 + config.gatewayTransportHost + ":" + config.gatewayTransportPort + ")");

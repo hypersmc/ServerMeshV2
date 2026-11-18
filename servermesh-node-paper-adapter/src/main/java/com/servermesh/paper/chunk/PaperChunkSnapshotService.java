@@ -139,8 +139,10 @@ public final class PaperChunkSnapshotService {
      */
     public PreparedNativeChunk prepareNativeChunk(int chunkX, int chunkZ) {
         PaperNodeConfig config = config();
-        if (!config.chunkSnapshotSkipEmptySections) {
-            // Exact legacy full-height path for safe rollback.
+        if (!config.chunkNativeAsyncAssemblyEnabled || !config.chunkSnapshotSkipEmptySections) {
+            // Exact 0.2.6.6 synchronous section-aware behavior is restored
+            // by chunkNativeAsyncAssemblyEnabled=false. The separate
+            // skipEmptySections flag retains its original full-height mode.
             return PreparedNativeChunk.cached(makeChunkSnapshot(chunkX, chunkZ));
         }
         long started = nativePrepareTimings.enabled() ? System.nanoTime() : 0L;

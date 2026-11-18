@@ -14,6 +14,7 @@
         <module>servermesh-node</module>
         <module>servermesh-node-paper-adapter</module>
         <module>servermesh-gateway</module>
+        <module>servermesh-bootstrap</module>
     </modules>
 
     <properties>

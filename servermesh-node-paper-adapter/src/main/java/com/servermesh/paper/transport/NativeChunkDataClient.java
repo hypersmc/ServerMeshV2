@@ -12,17 +12,16 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.Consumer;
 
 /**
  * Paper -> gateway independent bulk TCP connection on the existing gateway
  * transport port. The socket reader never touches Bukkit world state:
  * chunk capture delegates to the caller's main-thread-safe action service,
- * and palette/compression processing runs on bounded worker threads.
+ * and palette/compression processing runs on independent bounded workers.
+ * Each connection owns its queues so disconnected sessions cannot contaminate
+ * the next gateway session.
  */
 public final class NativeChunkDataClient implements AutoCloseable {
     @FunctionalInterface
@@ -35,15 +34,15 @@ public final class NativeChunkDataClient implements AutoCloseable {
     private final int port;
     private final String secret;
     private final ObjectMapper mapper;
+    private static final int CAPTURE_WORKERS = 2;
+    private static final int ENCODE_WORKERS = 4;
+    // Match the gateway's 32 outstanding native requests per shard; bound
+    // pending captures AND retained encoded-input snapshots with one permit.
+    private static final int MAX_IN_FLIGHT = 32;
+
     private final SnapshotSupplier snapshots;
     private final ChunkPipelineTimings stageTimings;
-    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
-            2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(48),
-            task -> {
-                Thread thread = new Thread(task, "servermesh-native-chunk-worker");
-                thread.setDaemon(true);
-                return thread;
-            }, new ThreadPoolExecutor.AbortPolicy());
+    private final Consumer<String> timingLog;
     private volatile boolean running;
     private volatile Socket active;
     private Thread connector;
@@ -55,6 +54,12 @@ public final class NativeChunkDataClient implements AutoCloseable {
 
     public NativeChunkDataClient(String shardId, String host, int port, String secret,
                                  ObjectMapper mapper, SnapshotSupplier snapshots, boolean timingEnabled) {
+        this(shardId, host, port, secret, mapper, snapshots, timingEnabled, System.out::println);
+    }
+
+    public NativeChunkDataClient(String shardId, String host, int port, String secret,
+                                 ObjectMapper mapper, SnapshotSupplier snapshots,
+                                 boolean timingEnabled, Consumer<String> timingLog) {
         NativeChunkDataProtocol.validateSecret(secret);
         this.shardId = shardId;
         this.host = host;
@@ -62,9 +67,11 @@ public final class NativeChunkDataClient implements AutoCloseable {
         this.secret = secret;
         this.mapper = mapper;
         this.snapshots = snapshots;
+        this.timingLog = timingLog;
         this.stageTimings = new ChunkPipelineTimings(timingEnabled,
-                "paper-native", shardId, System.out::println,
-                "WorkerQueue", "SyncCaptureWall", "Encode", "WriteAndFlush", "Total");
+                "paper-native", shardId, timingLog,
+                "WorkerQueue", "SyncCaptureWall", "EncodeQueue",
+                "Encode", "WriteAndFlush", "Total");
     }
 
     public void start() {
@@ -95,37 +102,58 @@ public final class NativeChunkDataClient implements AutoCloseable {
                         shardId, host, port);
 
                 Object writeLock = new Object();
-                while (running && !socket.isClosed()) {
-                    NativeChunkDataProtocol.Request request = NativeChunkDataProtocol.readRequest(input);
-                    try {
+                // Capture can block on Paper's main thread; encoding must not
+                // monopolize those capture workers. The complete lifecycle is
+                // bounded to MAX_IN_FLIGHT even when encoding lags behind.
+                try (BoundedChunkPipeline<CapturedChunk> pipeline =
+                             new BoundedChunkPipeline<>(CAPTURE_WORKERS, ENCODE_WORKERS,
+                                     MAX_IN_FLIGHT, "servermesh-native-chunk")) {
+                    while (running && !socket.isClosed()) {
+                        NativeChunkDataProtocol.Request request = NativeChunkDataProtocol.readRequest(input);
                         final boolean timing = stageTimings.enabled();
                         final long receivedAt = timing ? System.nanoTime() : 0L;
-                        workers.execute(() -> {
-                            long workerAt = timing ? System.nanoTime() : 0L;
-                            try {
-                                // actions.chunkSnapshot includes the wait for Bukkit's main
-                                // thread, its chunk acquisition, and its snapshot capture.
-                                ChunkSnapshot captured = snapshots.get(new ChunkSnapshotRequest(
-                                        request.dimension(), request.chunkX(), request.chunkZ()));
-                                long capturedAt = timing ? System.nanoTime() : 0L;
-                                byte[] encoded = ChunkSnapshotBinaryCodec.encode(captured, mapper);
-                                long encodedAt = timing ? System.nanoTime() : 0L;
-                                synchronized (writeLock) {
-                                    NativeChunkDataProtocol.writeResponse(output, request.id(), encoded, null);
-                                    output.flush();
-                                }
-                                if (timing) {
-                                    long sentAt = System.nanoTime();
-                                    stageTimings.record(workerAt - receivedAt,
-                                            capturedAt - workerAt, encodedAt - capturedAt,
-                                            sentAt - encodedAt, sentAt - receivedAt);
-                                }
-                            } catch (Exception e) {
-                                sendError(output, writeLock, request.id(), e.getMessage());
-                            }
-                        });
-                    } catch (RejectedExecutionException e) {
-                        sendError(output, writeLock, request.id(), "native chunk capture queue is full");
+                        boolean accepted = pipeline.submit(
+                                () -> {
+                                    long captureStartedAt = timing ? System.nanoTime() : 0L;
+                                    ChunkSnapshot snapshot = snapshots.get(new ChunkSnapshotRequest(
+                                            request.dimension(), request.chunkX(), request.chunkZ()));
+                                    long capturedAt = timing ? System.nanoTime() : 0L;
+                                    return new CapturedChunk(snapshot, captureStartedAt, capturedAt);
+                                },
+                                captured -> {
+                                    long encodeStartedAt = timing ? System.nanoTime() : 0L;
+                                    byte[] encoded = ChunkSnapshotBinaryCodec.encode(captured.snapshot(), mapper);
+                                    long encodedAt = timing ? System.nanoTime() : 0L;
+                                    synchronized (writeLock) {
+                                        NativeChunkDataProtocol.writeResponse(output, request.id(), encoded, null);
+                                        output.flush();
+                                    }
+                                    if (timing) {
+                                        long sentAt = System.nanoTime();
+                                        stageTimings.record(captured.captureStartedAt() - receivedAt,
+                                                captured.capturedAt() - captured.captureStartedAt(),
+                                                encodeStartedAt - captured.capturedAt(),
+                                                encodedAt - encodeStartedAt,
+                                                sentAt - encodedAt, sentAt - receivedAt);
+                                        // Do not spam per-chunk queues; give one bounded
+                                        // status sample alongside the stage averages.
+                                        long count = stageTimings.count();
+                                        if (count > 0 && count % 128 == 0) {
+                                            timingLog.accept("chunkpipeline shard=" + shardId
+                                                    + " inFlight=" + pipeline.inFlight()
+                                                    + " captureQueued=" + pipeline.captureQueued()
+                                                    + " encodeQueued=" + pipeline.encodeQueued()
+                                                    + " captureWorkers=" + CAPTURE_WORKERS
+                                                    + " encodeWorkers=" + ENCODE_WORKERS
+                                                    + " maxInFlight=" + MAX_IN_FLIGHT);
+                                        }
+                                    }
+                                },
+                                e -> sendError(output, writeLock, request.id(), e.getMessage()));
+                        if (!accepted) {
+                            sendError(output, writeLock, request.id(),
+                                    "native chunk pipeline capacity exhausted");
+                        }
                     }
                 }
             } catch (Exception e) {
@@ -158,6 +186,8 @@ public final class NativeChunkDataClient implements AutoCloseable {
         }
     }
 
+    private record CapturedChunk(ChunkSnapshot snapshot, long captureStartedAt, long capturedAt) { }
+
     private static void sendError(DataOutputStream output, Object lock, long requestId, String reason) {
         try {
             synchronized (lock) {
@@ -178,6 +208,5 @@ public final class NativeChunkDataClient implements AutoCloseable {
             try { socket.close(); } catch (IOException ignored) {}
         }
         if (connector != null) connector.interrupt();
-        workers.shutdownNow();
     }
 }

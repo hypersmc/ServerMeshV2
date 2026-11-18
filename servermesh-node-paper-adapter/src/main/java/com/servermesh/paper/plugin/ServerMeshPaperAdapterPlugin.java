@@ -123,7 +123,18 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 () -> config,
                 this::world,
                 this::touchSimulationChunk,
-                blockEntities::blockEntitySnapshot);
+                new PaperChunkSnapshotService.BlockEntitySnapshotProvider() {
+                    @Override
+                    public com.servermesh.common.blockentity.BlockEntitySnapshot snapshot(
+                            org.bukkit.block.Block block) {
+                        return blockEntities.blockEntitySnapshot(block);
+                    }
+
+                    @Override
+                    public boolean supports(org.bukkit.Material material) {
+                        return blockEntities.supportsChunkSnapshotBlockEntity(material);
+                    }
+                });
         testBlocksCommand = new TestBlocksCommand(
                 this,
                 () -> config,

@@ -158,6 +158,8 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
 
     public Object handlePersistentRequest(String operation, JsonNode body) throws Exception {
         return switch (operation) {
+            case MeshNodeEndpoints.PREWARM_CHUNKS -> prewarmChunks(mapper.treeToValue(body, PrewarmChunksRequest.class));
+            case MeshNodeEndpoints.BLOCK_MUTATE -> mutateBlock(mapper.treeToValue(body, BlockMutationRequest.class));
             case MeshNodeEndpoints.PLAYER_PREPARE_IMPORT -> preparePlayerImport(mapper.treeToValue(body, PlayerAuthorityRequest.class));
             case MeshNodeEndpoints.PLAYER_PROMOTE -> promotePlayer(mapper.treeToValue(body, PlayerAuthorityRequest.class));
             case MeshNodeEndpoints.PLAYER_DEMOTE -> {

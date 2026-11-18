@@ -1,6 +1,7 @@
 package com.servermesh.gateway.chunk;
 
 import com.servermesh.gateway.config.GatewayConfig;
+import com.servermesh.common.diagnostics.ChunkPipelineTimings;
 
 import net.minestom.server.ServerFlag;
 import net.minestom.server.coordinate.Pos;
@@ -34,6 +35,7 @@ public final class ChunkStreamDiagnostics implements AutoCloseable {
     private final int prewarmRadius;
     private final Map<UUID, PlayerTrace> players = new ConcurrentHashMap<>();
     private final Map<String, ShardCounters> counters = new ConcurrentHashMap<>();
+    private final Map<String, ChunkPipelineTimings> generationTimings = new ConcurrentHashMap<>();
     private final ScheduledExecutorService reporter;
 
     public ChunkStreamDiagnostics(GatewayConfig config) {
@@ -151,6 +153,17 @@ public final class ChunkStreamDiagnostics implements AutoCloseable {
         reportIfDue(shardId, stats, false);
     }
 
+    /** Stage durations for successful gateway chunk generation, per owning shard. */
+    public void generationTiming(String shardId, long fetchNanos,
+                                 long entityStoreNanos, long applyNanos, long totalNanos) {
+        if (!enabled) return;
+        generationTimings.computeIfAbsent(shardId, id ->
+                        new ChunkPipelineTimings(true, "gateway-generation", id,
+                                System.out::println, "FetchWall", "BlockEntityStore",
+                                "ApplyBlocksBiomes", "Total"))
+                .record(fetchNanos, entityStoreNanos, applyNanos, totalNanos);
+    }
+
     public void completed(String shardId) {
         if (!enabled) return;
         ShardCounters stats = counters.computeIfAbsent(shardId, ignored -> new ShardCounters());
@@ -197,6 +210,7 @@ public final class ChunkStreamDiagnostics implements AutoCloseable {
         }
         players.clear();
         counters.clear();
+        generationTimings.clear();
     }
 
     /** Chebyshev radius matches square Minecraft chunk view distance. */

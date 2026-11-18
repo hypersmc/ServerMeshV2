@@ -674,6 +674,8 @@ public final class MeshShardNode {
 
     private Object handlePersistentRequest(String operation, JsonNode body) throws Exception {
         return switch (operation) {
+            case MeshNodeEndpoints.PREWARM_CHUNKS -> handlePersistentPrewarm(MAPPER.treeToValue(body, PrewarmChunksRequest.class));
+            case MeshNodeEndpoints.BLOCK_MUTATE -> handlePersistentBlockMutation(MAPPER.treeToValue(body, BlockMutationRequest.class));
             case MeshNodeEndpoints.PLAYER_PREPARE_IMPORT -> handlePreparePlayerImport(MAPPER.treeToValue(body, PlayerAuthorityRequest.class));
             case MeshNodeEndpoints.PLAYER_PROMOTE -> handlePromotePlayer(MAPPER.treeToValue(body, PlayerAuthorityRequest.class));
             case MeshNodeEndpoints.PLAYER_DEMOTE -> handleDemotePlayer(MAPPER.treeToValue(body, PlayerAuthorityRequest.class));
@@ -693,6 +695,47 @@ public final class MeshShardNode {
             case MeshNodeEndpoints.ENTITIES_NEAR -> handleEntitiesNear(MAPPER.treeToValue(body, EntityStreamRequest.class));
             default -> throw new IllegalArgumentException("unsupported persistent operation: " + operation);
         };
+    }
+
+    private Ack handlePersistentPrewarm(PrewarmChunksRequest request) {
+        int centerChunkX = Math.floorDiv((int) Math.floor(request.centerX()), 16);
+        int centerChunkZ = Math.floorDiv((int) Math.floor(request.centerZ()), 16);
+        int loaded = 0;
+        for (int cx = centerChunkX - request.radiusChunks(); cx <= centerChunkX + request.radiusChunks(); cx++) {
+            for (int cz = centerChunkZ - request.radiusChunks(); cz <= centerChunkZ + request.radiusChunks(); cz++) {
+                if (!ownsChunkWithOverlap(cx, cz)) continue;
+                int snapshotChunkX = cx;
+                int snapshotChunkZ = cz;
+                ChunkKey key = new ChunkKey(snapshotChunkX, snapshotChunkZ);
+                warmedChunks.computeIfAbsent(key.packed(),
+                        ignored -> makeChunkSnapshot(snapshotChunkX, snapshotChunkZ));
+                loaded++;
+            }
+        }
+        return Ack.ok("prewarmed " + loaded + " candidate chunks on " + config.shardId);
+    }
+
+    private BlockMutationResponse handlePersistentBlockMutation(BlockMutationRequest request) {
+        if (!ownsBlockStrict(request.blockX(), request.blockZ())) {
+            return BlockMutationResponse.fail("block is outside shard authority bounds: "
+                    + request.blockX() + "," + request.blockZ());
+        }
+        String action = request.action() == null ? "" : request.action();
+        BlockPos pos = new BlockPos(request.blockX(), request.y(), request.blockZ());
+        if (BlockMutationRequest.BREAK.equals(action)) {
+            blockOverrides.put(pos, "minecraft:air");
+        } else if (BlockMutationRequest.PLACE.equals(action)) {
+            String block = request.block() == null || request.block().isBlank()
+                    ? "minecraft:stone" : request.block();
+            blockOverrides.put(pos, block);
+        } else {
+            return BlockMutationResponse.fail("unknown block action: " + request.action());
+        }
+        int chunkX = Math.floorDiv(request.blockX(), 16);
+        int chunkZ = Math.floorDiv(request.blockZ(), 16);
+        ChunkSnapshot snapshot = makeChunkSnapshot(chunkX, chunkZ);
+        warmedChunks.put(new ChunkKey(chunkX, chunkZ).packed(), snapshot);
+        return BlockMutationResponse.ok("block mutation accepted by " + config.shardId, snapshot);
     }
 
     private PlayerStreamResponse handlePlayersNear(PlayerStreamRequest request) {

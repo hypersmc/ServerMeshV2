@@ -11,6 +11,7 @@ import com.servermesh.gateway.block.PaperLiveBlockBridge;
 import com.servermesh.gateway.chunk.InterestWindowStreamer;
 import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.config.GatewayConfig;
+import com.servermesh.gateway.config.GatewayConfigMigration;
 import com.servermesh.gateway.security.GatewayPlayerAuthentication;
 import com.servermesh.gateway.entity.EntityStreamManager;
 import com.servermesh.gateway.entity.PortalEntityProjectionManager;
@@ -677,6 +678,17 @@ public final class MeshGatewayServer {
             MAPPER.writerWithDefaultPrettyPrinter().writeValue(path.toFile(), defaults);
             System.out.println("[gateway] wrote default config to " + path.toAbsolutePath());
             return defaults;
+        }
+        GatewayConfigMigration.Audit audit = GatewayConfigMigration.audit(MAPPER, path);
+        if (!audit.missing().isEmpty()) {
+            System.out.printf("[gateway] config audit: %d absent settings inherit current Java defaults: %s%n",
+                    audit.missing().size(), GatewayConfigMigration.compactKeys(audit.missing()));
+            System.out.printf("[gateway] config audit: review %s (live gateway.json was NOT modified)%n",
+                    audit.preview().toAbsolutePath());
+        }
+        if (!audit.unknown().isEmpty()) {
+            System.err.printf("[gateway] config audit: %d unrecognized settings preserved but ignored: %s%n",
+                    audit.unknown().size(), GatewayConfigMigration.compactKeys(audit.unknown()));
         }
         return MAPPER.readValue(path.toFile(), GatewayConfig.class);
     }

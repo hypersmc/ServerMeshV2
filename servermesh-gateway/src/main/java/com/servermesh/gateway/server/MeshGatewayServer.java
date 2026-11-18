@@ -416,6 +416,7 @@ public final class MeshGatewayServer {
             // the ServerMesh services that disconnect handlers still depend on.
             shutdownStep("Minestom", MinecraftServer::stopCleanly);
             shutdownStep("chunk streamer", streamer::close);
+            shutdownStep("chunk diagnostics", chunkDiagnostics::close);
             shutdownStep("shard health", healthMonitor::close);
             shutdownStep("block interactions", blockInteractionRouter::close);
             shutdownStep("entity streaming", entityStreamManager::close);

@@ -20,6 +20,7 @@ import com.servermesh.gateway.interaction.PlayerCommandRouter;
 import com.servermesh.gateway.interaction.PlayerFoodRouter;
 import com.servermesh.gateway.lifecycle.OfflineGuardrails;
 import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
+import com.servermesh.gateway.lifecycle.WorldProfileGuard;
 import com.servermesh.gateway.node.NodeClientFactory;
 import com.servermesh.gateway.node.PersistentNodeRegistry;
 import com.servermesh.gateway.node.PersistentRequestReplyMeshNodeClient;
@@ -88,7 +89,19 @@ public final class MeshGatewayServer {
                 && (!config.persistentTransportEnabled || !config.persistentTransportRequestReplyEnabled)) {
             throw new IllegalArgumentException("native chunk data requires persistent mesh transport and request/reply enabled");
         }
+        if (config.worldProfile != null && config.worldProfile.enabled && !config.persistentTransportEnabled) {
+            throw new IllegalArgumentException("worldProfile enforcement requires persistentTransportEnabled=true");
+        }
         PersistentNodeRegistry persistentRegistry = new PersistentNodeRegistry();
+        // Validate the complete profile before binding any listeners or admitting shards.
+        new WorldProfileGuard(config.worldProfile, persistentRegistry,
+                MinecraftServer.VERSION_NAME, directory.shards(),
+                config.persistentTransportHeartbeatTimeoutMillis);
+        if (config.worldProfile.enabled) {
+            System.out.printf("[gateway] worldProfile enforcement enabled id=%s revision=%s Minecraft=%s dimensions=%d%n",
+                    config.worldProfile.profileId, config.worldProfile.revision,
+                    config.worldProfile.minecraftVersion, config.worldProfile.dimensions.size());
+        }
         PersistentTransportServer persistentTransport = null;
         NativeChunkDataServer nativeChunkData = null;
         if (config.persistentTransportEnabled) {

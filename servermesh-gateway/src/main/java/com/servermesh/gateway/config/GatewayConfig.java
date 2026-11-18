@@ -30,6 +30,9 @@ public final class GatewayConfig {
     /** Dimension used for the configured spawn coordinates. */
     public String spawnDimension = MeshDimension.OVERWORLD;
 
+    /** Expected loaded-world identity. Disabled until all shards have been audited and configured. */
+    public WorldProfileSettings worldProfile = new WorldProfileSettings();
+
     /** Transport adapter used by the gateway for request/reply node calls. Current demo supports http-json. */
     public String nodeTransport = "http-json";
 

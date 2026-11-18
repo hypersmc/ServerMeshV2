@@ -12,7 +12,7 @@ public final class NodeClientFactory {
                 ? "http-json"
                 : config.nodeTransport.trim().toLowerCase(java.util.Locale.ROOT);
         return switch (transport) {
-            case "http", "http-json" -> new HttpMeshNodeClient(mapper);
+            case "http", "http-json" -> new HttpMeshNodeClient(mapper, config.chunkSnapshotBinaryTransportEnabled);
             default -> throw new IllegalArgumentException("Unsupported node transport: " + config.nodeTransport
                     + " (supported: http-json)");
         };

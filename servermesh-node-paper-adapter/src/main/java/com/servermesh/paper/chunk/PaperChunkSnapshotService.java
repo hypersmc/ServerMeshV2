@@ -28,9 +28,11 @@ public final class PaperChunkSnapshotService {
         void touch(int chunkX, int chunkZ, String reason);
     }
 
-    @FunctionalInterface
     public interface BlockEntitySnapshotProvider {
         BlockEntitySnapshot snapshot(org.bukkit.block.Block block);
+
+        /** Default true preserves behavior for existing/test providers. */
+        default boolean supports(Material material) { return true; }
     }
 
     private final Plugin plugin;
@@ -157,11 +159,23 @@ public final class PaperChunkSnapshotService {
                         Material material = sectionSnapshot == null
                                 ? block.getType() : sectionSnapshot.getBlockType(lx, y, lz);
                         if (!material.isAir()) {
-                            if (block == null) block = chunk.getBlock(lx, y, lz);
-                            blocks.add(new ChunkBlock(baseX + lx, y, baseZ + lz, blockDataKey(block)));
-                            BlockEntitySnapshot blockEntity = blockEntitySnapshotProvider.snapshot(block);
-                            if (blockEntity != null) {
-                                blockEntities.add(blockEntity);
+                            if (sectionSnapshot != null) {
+                                // The immutable block-state palette already
+                                // contains full states. Avoid live Chunk#getBlock
+                                // and Block#getBlockData for ordinary terrain.
+                                blocks.add(new ChunkBlock(baseX + lx, y, baseZ + lz,
+                                        sectionSnapshot.getBlockData(lx, y, lz).getAsString(false)));
+                                if (blockEntitySnapshotProvider.supports(material)) {
+                                    block = chunk.getBlock(lx, y, lz);
+                                    BlockEntitySnapshot blockEntity = blockEntitySnapshotProvider.snapshot(block);
+                                    if (blockEntity != null) blockEntities.add(blockEntity);
+                                }
+                            } else {
+                                // Rollback/legacy mode: retain the exact live
+                                // block and block-entity path from 0.2.6.4.
+                                blocks.add(new ChunkBlock(baseX + lx, y, baseZ + lz, blockDataKey(block)));
+                                BlockEntitySnapshot blockEntity = blockEntitySnapshotProvider.snapshot(block);
+                                if (blockEntity != null) blockEntities.add(blockEntity);
                             }
                         }
                     }

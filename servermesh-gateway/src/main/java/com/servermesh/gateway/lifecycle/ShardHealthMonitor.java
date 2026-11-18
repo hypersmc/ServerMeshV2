@@ -174,8 +174,26 @@ public final class ShardHealthMonitor implements AutoCloseable {
         return route != null && worldProfileGuard.check(route).compatible();
     }
 
+    /** Human-readable admission status; never suggests a mismatched shard is online. */
     public String stateName(String shardId) {
-        return stateByShard.getOrDefault(shardId, State.UNKNOWN).name().toLowerCase();
+        if (worldProfileGuard.enabled()) {
+            ShardRoute route = routesByShardId.get(shardId);
+            WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(route);
+            if (!assessment.compatible()) {
+                return "world-" + assessment.status().name().toLowerCase(java.util.Locale.ROOT);
+            }
+        }
+        return stateByShard.getOrDefault(shardId, State.UNKNOWN).name().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Safe for in-game diagnostics: returns status names, not world seeds or paths. */
+    public Map<String, String> worldProfileStates() {
+        Map<String, String> results = new java.util.LinkedHashMap<>();
+        for (ShardRoute shard : directory.shards()) {
+            WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(shard);
+            results.put(shard.shardId(), assessment.status().name().toLowerCase(java.util.Locale.ROOT));
+        }
+        return java.util.Collections.unmodifiableMap(results);
     }
 
     /** Age of the cached health decision, or -1 when no probe has completed yet. */
@@ -252,9 +270,10 @@ public final class ShardHealthMonitor implements AutoCloseable {
             if (!profileVerdict.compatible()) {
                 String prior = reportedProfileRejects.put(shardId, profileVerdict.reason());
                 if (!profileVerdict.reason().equals(prior)) {
-                    System.err.printf("[gateway] worldProfile REJECT shard=%s profile=%s revision=%s reason=%s%n",
-                            shardId, config.worldProfile.profileId, config.worldProfile.revision,
-                            profileVerdict.reason());
+                    WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(shard);
+                    System.err.printf("[gateway] worldProfile %s shard=%s profile=%s revision=%s reason=%s%n",
+                            assessment.status(), shardId, config.worldProfile.profileId, config.worldProfile.revision,
+                            assessment.reason());
                 }
             } else {
                 if (reportedProfileRejects.remove(shardId) != null) {

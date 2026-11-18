@@ -54,6 +54,10 @@ public final class ServerMeshGatewayCommand extends Command {
             sendGatewayStatus(player);
             return;
         }
+        if (root.equals("world")) {
+            sendWorldProfileStatus(player);
+            return;
+        }
         if (!root.equals("test")) {
             sendHelp(sender);
             return;
@@ -111,9 +115,16 @@ public final class ServerMeshGatewayCommand extends Command {
                 + " safeJoin=" + safeJoinManager.status(player)));
     }
 
+    private void sendWorldProfileStatus(Player player) {
+        player.sendMessage(Component.text("ServerMesh world profile admission:"));
+        healthMonitor.worldProfileStates().forEach((shardId, state) ->
+                player.sendMessage(Component.text(shardId + ": " + state)));
+        // Deliberately omit seed values and private node addresses from player chat.
+    }
+
     private static void sendHelp(CommandSender sender) {
         sender.sendMessage(Component.text("ServerMesh gateway commands:"));
-        sender.sendMessage(Component.text("/servermesh status"));
+        sender.sendMessage(Component.text("/servermesh status | world"));
         sender.sendMessage(Component.text("/servermesh test start core"));
         sender.sendMessage(Component.text("/servermesh test status"));
         sender.sendMessage(Component.text("/servermesh test pass [note] | partial [note] | fail [note] | skip [note]"));

@@ -556,7 +556,7 @@ public final class PaperBlockEntityService {
         // containers need BlockState/revision data; reading ordinary terrain here
         // creates unnecessary BlockStates and revision entries for stone, dirt, etc.
         boolean supportedContainer = isBasicContainerMaterial(material);
-        if (!supportedContainer && !material.name().endsWith("_SIGN")) {
+        if (!supportsChunkSnapshotBlockEntity(material)) {
             return null;
         }
         String type = material.getKey().toString();
@@ -985,6 +985,16 @@ public final class PaperBlockEntityService {
                 && PaperItemStackCodec.safeString(left.displayName()).equals(PaperItemStackCodec.safeString(right.displayName()))
                 && PaperItemStackCodec.safeString(left.itemStackData()).equals(PaperItemStackCodec.safeString(right.itemStackData()))
                 && PaperItemStackCodec.safeString(left.itemData()).equals(PaperItemStackCodec.safeString(right.itemData()));
+    }
+
+    /** Exactly the material filter used by blockEntitySnapshot during full-chunk capture.
+     * This lets the chunk scanner avoid creating a live Bukkit Block for
+     * ordinary stone/dirt/terrain while retaining all supported containers,
+     * signs and their associated live BlockState/revision handling.
+     */
+    public boolean supportsChunkSnapshotBlockEntity(Material material) {
+        return material != null
+                && (isBasicContainerMaterial(material) || material.name().endsWith("_SIGN"));
     }
 
     private boolean isBasicContainerMaterial(Material material) {

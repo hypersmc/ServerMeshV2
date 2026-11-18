@@ -14,6 +14,8 @@ public record WorldIdentity(
         String dimension,
         String environment,
         long seed,
+        int minY,
+        int maxY,
         String generator,
         List<String> enabledDatapacks
 ) {

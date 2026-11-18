@@ -161,27 +161,42 @@ public final class HttpMeshNodeClient implements MeshNodeClient {
 
     @Override
     public BlockMutationResponse mutateBlock(ShardRoute shard, BlockMutationRequest request) throws IOException, InterruptedException {
-        int requestChunkX = Math.floorDiv(request.blockX(), 16);
-        int requestChunkZ = Math.floorDiv(request.blockZ(), 16);
-        DimensionedChunkKey requestChunkKey = new DimensionedChunkKey(request.dimension(), requestChunkX, requestChunkZ);
+        mutationIssued(shard, request);
+        BlockMutationResponse response = post(shard, MeshNodeEndpoints.BLOCK_MUTATE, request, BlockMutationResponse.class);
+        mutationCompleted(shard, request, response);
+        return response;
+    }
 
+    /**
+     * Keep one chunk cache and one sequence guard across HTTP and persistent TCP.
+     * The wrapper calls these for successful TCP mutations; the HTTP path uses
+     * the same functions, including when it is selected as a fallback.
+     */
+    public void mutationIssued(ShardRoute shard, BlockMutationRequest request) {
+        DimensionedChunkKey key = mutationChunkKey(request);
         latestMutationSequenceByChunk
                 .computeIfAbsent(shard.shardId(), ignored -> new ConcurrentHashMap<>())
-                .merge(requestChunkKey, request.sequence(), Math::max);
+                .merge(key, request.sequence(), Math::max);
+    }
 
-        BlockMutationResponse response = post(shard, MeshNodeEndpoints.BLOCK_MUTATE, request, BlockMutationResponse.class);
-        if (response.ok() && response.snapshot() != null) {
-            Map<DimensionedChunkKey, Long> perShardSeq = latestMutationSequenceByChunk
-                    .computeIfAbsent(shard.shardId(), ignored -> new ConcurrentHashMap<>());
-            Long latestSequence = perShardSeq.get(requestChunkKey);
-
-            if (latestSequence != null && latestSequence == request.sequence()) {
-                Map<DimensionedChunkKey, ChunkSnapshot> perShard = chunkCache.computeIfAbsent(shard.shardId(), ignored -> new ConcurrentHashMap<>());
-                DimensionedChunkKey snapshotKey = new DimensionedChunkKey(response.snapshot().dimension(), response.snapshot().chunkX(), response.snapshot().chunkZ());
-                perShard.put(snapshotKey, response.snapshot());
-            }
+    public void mutationCompleted(ShardRoute shard, BlockMutationRequest request, BlockMutationResponse response) {
+        if (response == null || !response.ok() || response.snapshot() == null) return;
+        DimensionedChunkKey key = mutationChunkKey(request);
+        Long latest = latestMutationSequenceByChunk
+                .computeIfAbsent(shard.shardId(), ignored -> new ConcurrentHashMap<>())
+                .get(key);
+        if (latest != null && latest == request.sequence()) {
+            ChunkSnapshot snapshot = response.snapshot();
+            DimensionedChunkKey snapshotKey = new DimensionedChunkKey(
+                    snapshot.dimension(), snapshot.chunkX(), snapshot.chunkZ());
+            chunkCache.computeIfAbsent(shard.shardId(), ignored -> new ConcurrentHashMap<>())
+                    .put(snapshotKey, snapshot);
         }
-        return response;
+    }
+
+    private static DimensionedChunkKey mutationChunkKey(BlockMutationRequest request) {
+        return new DimensionedChunkKey(request.dimension(),
+                Math.floorDiv(request.blockX(), 16), Math.floorDiv(request.blockZ(), 16));
     }
 
     @Override

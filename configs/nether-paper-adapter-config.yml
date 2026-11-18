@@ -19,6 +19,10 @@ loadChunksOnDemand: true
 # encoding and native socket writes (one summary per 128 successful chunks).
 chunkPipelineTimingsEnabled: false
 
+# 0.2.6.7: assemble native TCP terrain from a thread-safe Bukkit snapshot
+# off Paper's main thread. Set false to restore 0.2.6.6 sync capture behavior.
+chunkNativeAsyncAssemblyEnabled: true
+
 # Section-aware snapshot capture (set false to compare with legacy full-Y scanning).
 chunkSnapshotCache:
   skipEmptySections: true

@@ -8,7 +8,6 @@ import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.paper.config.PaperNodeConfig;
 
 import org.bukkit.Chunk;
-import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.plugin.Plugin;
@@ -129,7 +128,7 @@ public final class PaperChunkSnapshotService {
         // indices are relative to the world minimum Y (not signed block Y / 16).
         // The full original scan remains available via config for rollback.
         final long startedAtNanos = System.nanoTime();
-        ChunkSnapshot sectionSnapshot = config.chunkSnapshotSkipEmptySections
+        org.bukkit.ChunkSnapshot sectionSnapshot = config.chunkSnapshotSkipEmptySections
                 ? chunk.getChunkSnapshot(false, false, false) : null;
         List<ChunkSectionScanPlan.Span> spans = sectionSnapshot == null
                 ? ChunkSectionScanPlan.full(minY, maxYInclusive)

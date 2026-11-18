@@ -32,6 +32,8 @@ public final class PaperNodeConfig {
     public final boolean streamPaperEntities;
     /** Use a Bukkit section snapshot to skip full-air vertical sections during snapshot capture. */
     public final boolean chunkSnapshotSkipEmptySections;
+    /** Opt-in per-stage Paper snapshot and native TCP timing summaries. */
+    public final boolean chunkPipelineTimingsEnabled;
     public final boolean chunkSnapshotCacheEnabled;
     public final long chunkSnapshotCacheTtlMillis;
     public final int chunkSnapshotCacheMaxEntries;
@@ -79,6 +81,7 @@ public final class PaperNodeConfig {
                             boolean fireServerMeshBlockMutationEvent,
                             boolean streamPaperEntities,
                             boolean chunkSnapshotSkipEmptySections,
+                            boolean chunkPipelineTimingsEnabled,
                             boolean chunkSnapshotCacheEnabled,
                             long chunkSnapshotCacheTtlMillis,
                             int chunkSnapshotCacheMaxEntries,
@@ -127,6 +130,7 @@ public final class PaperNodeConfig {
         this.fireServerMeshBlockMutationEvent = fireServerMeshBlockMutationEvent;
         this.streamPaperEntities = streamPaperEntities;
         this.chunkSnapshotSkipEmptySections = chunkSnapshotSkipEmptySections;
+        this.chunkPipelineTimingsEnabled = chunkPipelineTimingsEnabled;
         this.chunkSnapshotCacheEnabled = chunkSnapshotCacheEnabled;
         this.chunkSnapshotCacheTtlMillis = Math.max(250L, chunkSnapshotCacheTtlMillis);
         this.chunkSnapshotCacheMaxEntries = Math.max(16, chunkSnapshotCacheMaxEntries);
@@ -190,6 +194,7 @@ public final class PaperNodeConfig {
                 config.getBoolean("fireServerMeshBlockMutationEvent", true),
                 config.getBoolean("streamPaperEntities", true),
                 config.getBoolean("chunkSnapshotCache.skipEmptySections", true),
+                config.getBoolean("chunkPipelineTimingsEnabled", false),
                 config.getBoolean("chunkSnapshotCache.enabled", true),
                 config.getLong("chunkSnapshotCache.ttlMillis", 30000L),
                 config.getInt("chunkSnapshotCache.maxEntries", 768),

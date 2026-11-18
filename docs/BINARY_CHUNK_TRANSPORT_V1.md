@@ -1,76 +1,123 @@
-# Binary chunk snapshots v1 (experimental)
+# Native ServerMesh binary chunk transport v1 (experimental)
 
-ServerMesh currently sends chunk snapshots as large JSON objects from Paper to the
-gateway. The first **opt-in** native chunk wire format in **0.2.6.0** reduces
-network payload size and JSON parsing overhead while preserving the same
-`ChunkSnapshot`/block-entity contract.
+Version: **0.2.6.0**. This PR is stacked on the 0.2.5.5 work in PR #5.
 
-## Architecture
+This is a genuinely **non-HTTP** bulk chunk transport, not binary encoded
+into an HTTP response. A Paper shard establishes **two outgoing TCP sockets**
+to the gateway's **existing private port 25700**:
 
-- Paper still performs safe Bukkit chunk capture on its main thread. The
-  snapshot cache and world ownership rules are unchanged.
-- Paper's HTTP worker serializes the completed snapshot into **chunk-local
-  block-state and biome palettes**, compact local x/z coordinates, signed y
-  varints, and **DEFLATE/BEST_SPEED** compression.
-- Block entities retain their full JSON representation *inside* the versioned
-  binary payload. Inventory contents, GUI state, sign text, and revision
-  metadata must round-trip without loss.
-- The payload has a wire magic, version, compression mode, bounded counts,
-  bounded decompression size, and an uncompressed-data CRC32. Corrupted or
-  mismatched packets are **rejected**, not silently converted to air.
-- The gateway validates the returned shard/dimension/chunk identity, then uses
-  the existing Minestom chunk applier, caches, and lighting path.
-- This is a **binary HTTP chunk transport**, not yet a replacement for the
-  existing persistent JSON-lines control channel. Client Minecraft protocol
-  and backend Paper player sessions do not change.
+- **Control:** pre-existing persistent JSON-lines HELLO/STATUS/gameplay request-reply.
+- **Bulk data:** new authenticated, binary-framed chunk requests/responses.
 
-## Enable for a controlled test
+Both use the same private Pterodactyl allocation. The gateway selects a
+protocol by reading the connection's first four bytes. Having two physical
+sockets ensures a large chunk frame cannot block the gameplay control socket.
+The gateway still speaks normal vanilla Minecraft to public players.
 
-Install the **same 0.2.6.0 build** on gateway and both Paper shards.
-The adapter exposes `POST /chunkSnapshotBinary` automatically. There is no
-additional Paper config. In the gateway's `gateway.json` set:
+## Protocol and workload ownership
 
-```json
-"chunkSnapshotBinaryTransportEnabled": true
+- Gateway requests a particular shard/dimension/chunk over its persistent
+  *native data socket*; no HTTP request is issued for a chunk in native mode.
+- Paper's existing `PaperNodeActionService.chunkSnapshot` performs Bukkit
+  capture through the safe main-thread runner. This v1 phase does **not**
+  eliminate the full-height scan.
+- Two bounded Paper data workers serialize the immutable snapshot using the
+  versioned `SMCH` compact format: chunk-local palettes, compact x/z positions,
+  signed y varints, fast DEFLATE, bounded decode/element counts and CRC32.
+  Sign/container block entities remain round-trip compatible.
+- Gateway validates shard ID, dimension, chunk coordinates and binary frame
+  integrity, then uses **its existing chunk cache, mutations/invalidation and
+  Minestom application path**.
+- A limit of 32 in-flight requests per native shard socket plus a bounded
+  Paper work queue prevent unlimited request accumulation. Requests and
+  replies carry 64-bit correlation IDs and are scoped to a specific socket.
+- Binary data reconnects independently; closing a stale data socket cannot
+  unregister its replacement. Control-channel state remains separate.
+
+## Native TCP authentication and private networking
+
+The native data socket uses a random server challenge and HMAC-SHA256 with a
+shared secret. The gateway only admits configured shard IDs. A replayed static
+password is not sent on the wire. **This is authentication, not encryption.**
+Traffic must remain on a restricted trusted Docker/private network; it does
+not replace future mTLS, and it does not authenticate the legacy JSON-lines
+control connection or HTTP APIs. Those remain separately scheduled security
+work.
+
+Generate a long shared secret locally (example):
+
+```bash
+openssl rand -hex 32
 ```
 
-Restart the gateway. **Default is false** (legacy JSON).
+Keep this actual value out of Git, logs and public screenshots.
 
-An older adapter that replies exactly `404 not found` for the new endpoint
-falls back to the existing `/chunkSnapshot` JSON route for that shard.
-Fallback is reset on shard reconnection. A malformed response, incompatible
-binary version, CRC error, timeout, or HTTP error is not silently retried
-through JSON: diagnose the actual failure.
+## Opt-in hosted setup
 
-No new Pterodactyl allocation is needed: this uses the existing private
-Paper control HTTP ports (currently West 25712; East must use its own
-configured port). **Do not expose the unauthenticated control API publicly.**
+Install both **0.2.6.0** JARs on Gateway, Paper West and Paper East from the
+same CI artifact. In gateway's `gateway.json`:
 
-## Compare against the current baseline
+```json
+"chunkSnapshotBinaryTransportEnabled": true,
+"nativeChunkTransportSharedSecret": "THE_SAME_RANDOM_SECRET",
+"nativeChunkTransportTimeoutMillis": 8000
+```
 
-1. With the flag **off**, restart the gateway, connect to West, fly into
-   *previously uncached* chunks and cross the seam. Capture gateway logs,
-   Paper TPS/watchdog/spark CPU, bytes transferred and load duration.
-2. Repeat the same test with the flag **on**. A gateway log is emitted every
-   128 successful binary chunk transfers:
-   `binary chunks=<count> compressedBytes=<total> avgBytes=<bytes> latestRequestMs=<ms>`.
-3. Check the same terrain, biome colours, signs and containers, shard handoff,
-   and chunk refresh after mutation, with West and East active.
-4. Compare serialized byte sizes under similar chunk content and CPU time.
-   Compression ratios are workload-dependent: a synthetic repetitive-chunk
-   unit test is *not* an actual Paper benchmark.
-5. To roll back immediately, set the flag to `false` and restart gateway.
-   Existing worlds, control protocols, and configs remain compatible.
+On **each** Paper adapter `plugins/ServerMeshPaperAdapter/config.yml`:
 
-## What's next (not in v1)
+```yaml
+nativeChunkTransport:
+  enabled: true
+  sharedSecret: "THE_SAME_RANDOM_SECRET"
+```
 
-The main Paper snapshot cost still comes from iterating each full-height block
-position and reading Bukkit block data. Binary transfer alone does **not**
-solve this. The next engineering phase should benchmark and potentially adopt
-a safe chunk/section capture strategy with paletted section access, revisioned
-snapshot cache, delta updates, bounded queues, coalesced in-flight requests and
-separate priority lanes for gameplay versus bulk streaming.
+Keep `persistentTransport.enabled: true` and your existing gateway host/port.
+Keep `persistentTransportRequestReplyEnabled: true` in the gateway.
+**No additional allocation is needed**; the new data socket connects to
+`25700`, alongside the existing control socket.
 
-Keep the priority invariant: Paper's main thread runs Minecraft ticks; worker
-threads can encode/compress immutable captured data; the gateway owns expensive
-cross-shard composition and client-side rendering.
+Start the gateway and then both Paper shards (or let them reconnect). Expect
+`native chunk TCP connected shard=...` for each shard. After 128 transfers,
+the gateway prints aggregated native compressed bytes.
+
+If a native shard channel is absent, unauthenticated, down, times out or
+sends a corrupt frame, that chunk request **fails** rather than quietly
+requesting an extra expensive Paper snapshot over HTTP.
+
+## Rollback / compatibility
+
+This feature is **off by default**. To restore the known JSON chunk path, set
+`chunkSnapshotBinaryTransportEnabled: false` on the gateway and restart it.
+You may leave the Paper native socket enabled during a gateway-only rollback,
+but disabling it on Paper avoids unnecessary reconnect attempts. Native v1
+requires compatible 0.2.6.0 JARs; an old Paper adapter will not establish a
+native channel.
+
+Other mesh operations still use the existing JSON-lines persistent transport
+and optional HTTP fallback; removing HTTP entirely is a **subsequent project
+milestone**. Do not disable the Paper control HTTP listener yet.
+
+## Required before merging
+
+1. Compare JSON (flag off) versus native TCP (flag on) with similarly uncached
+   terrain; record **gateway CPU**, Paper TPS/spark main-thread cost, payload
+   bytes, and chunk load latency.
+2. Walk through negative-world coordinates, West/East handoff, and newly
+   generated terrain. Confirm blocks, biome colouring, lighting, signs,
+   containers, block mutations, refresh and shard offline/reconnect.
+3. Verify a wrong shared secret fails closed. Try restarting West while East
+   stays available and ensure it re-establishes its own data channel.
+4. Verify a loaded gateway chunk does not trigger a duplicate Paper snapshot
+   and that invalidation still refreshes changed blocks.
+5. Check Pterodactyl console shutdown/restart on the gateway and both Paper
+   shards. Leave #5 and #6 as drafts until hosted proof is recorded.
+
+## Later architectural milestones
+
+- Remove full-height per-block Paper scans with safe section/palette capture.
+- Add authoritative chunk revisions, coalesced requests and section deltas.
+- Separate priorities and load shedding for bulk chunk/initial world prewarm,
+  versus latency-sensitive gameplay.
+- Replace remaining HTTP control/debug fallbacks with authenticated native
+  channels while preserving a deliberate migration/test mechanism.
+- Stronger transport security (e.g. mutual TLS) for untrusted networks.

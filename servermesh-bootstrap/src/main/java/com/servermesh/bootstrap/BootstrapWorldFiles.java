@@ -100,6 +100,11 @@ public final class BootstrapWorldFiles {
                 if (!Files.isRegularFile(properties, LinkOption.NOFOLLOW_LINKS)) {
                     throw new IOException("existing unmanaged world has no server.properties");
                 }
+                Map<String, String> unmanaged = readProperties(
+                        Files.readAllLines(properties, StandardCharsets.UTF_8));
+                if (!"false".equalsIgnoreCase(unmanaged.get("online-mode"))) {
+                    throw new IOException("private Paper backend requires online-mode=false even in unmanaged override");
+                }
                 return new Plan(Kind.UNMANAGED_WORLD, dir, properties, manifest,
                         world, profile, null, null);
             }
@@ -223,9 +228,9 @@ public final class BootstrapWorldFiles {
             throw new IOException("managed world missing server.properties");
         }
         Map<String, String> entries = readProperties(Files.readAllLines(properties, StandardCharsets.UTF_8));
-        if (!world.equals(entries.getOrDefault("level-name", "world"))
-                || !Long.toString(seed).equals(entries.getOrDefault("level-seed", "").trim())) {
-            throw new IOException("managed world properties no longer match approved world seed/name");
+        validateVanillaSettings(entries, world, seed);
+        if (!Long.toString(seed).equals(entries.getOrDefault("level-seed", "").trim())) {
+            throw new IOException("managed world seed was removed or rewritten");
         }
     }
 

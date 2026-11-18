@@ -1,6 +1,7 @@
 package com.servermesh.gateway.node;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.servermesh.common.diagnostics.ChunkPipelineTimings;
 import com.servermesh.common.routing.ShardRoute;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
@@ -31,6 +32,8 @@ public final class NativeChunkDataServer implements AutoCloseable {
     private final String sharedSecret;
     private final Set<String> allowedShards;
     private final ObjectMapper mapper;
+    private final boolean timingEnabled;
+    private final Map<String, ChunkPipelineTimings> timingByShard = new ConcurrentHashMap<>();
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final AtomicLong requestIds = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
@@ -38,7 +41,13 @@ public final class NativeChunkDataServer implements AutoCloseable {
     private volatile boolean closed;
 
     public NativeChunkDataServer(String sharedSecret, Set<String> allowedShards, ObjectMapper mapper) {
+        this(sharedSecret, allowedShards, mapper, false);
+    }
+
+    public NativeChunkDataServer(String sharedSecret, Set<String> allowedShards,
+                                 ObjectMapper mapper, boolean timingEnabled) {
         NativeChunkDataProtocol.validateSecret(sharedSecret);
+        this.timingEnabled = timingEnabled;
         this.sharedSecret = sharedSecret;
         this.allowedShards = Set.copyOf(allowedShards);
         this.mapper = mapper;
@@ -107,13 +116,25 @@ public final class NativeChunkDataServer implements AutoCloseable {
             throw new IOException("native chunk connection not ready for " + shard.shardId()
                     + "; check matching Paper nativeChunkTransport configuration");
         }
+        long startedAt = timingEnabled ? System.nanoTime() : 0L;
         long id = requestIds.incrementAndGet();
-        byte[] wire = session.request(id, shard.dimension(), chunkX, chunkZ, Math.max(500L, timeoutMillis));
+        Session.Reply reply = session.request(id, shard.dimension(), chunkX, chunkZ,
+                Math.max(500L, timeoutMillis));
+        byte[] wire = reply.payload();
         ChunkSnapshot snapshot = ChunkSnapshotBinaryCodec.decode(wire, mapper);
         if (!shard.shardId().equals(snapshot.shardId())
                 || !shard.dimension().equals(snapshot.dimension())
                 || chunkX != snapshot.chunkX() || chunkZ != snapshot.chunkZ()) {
             throw new IOException("native chunk identity mismatch for " + shard.shardId());
+        }
+        if (timingEnabled) {
+            long doneAt = System.nanoTime();
+            ChunkPipelineTimings timings = timingByShard.computeIfAbsent(shard.shardId(),
+                    idKey -> new ChunkPipelineTimings(true, "gateway-native", idKey,
+                            System.out::println, "SlotWait", "ReplyWall", "Decode", "Total"));
+            timings.record(reply.slotWaitNanos(), reply.replyWallNanos(),
+                    Math.max(0L, doneAt - startedAt - reply.slotWaitNanos() - reply.replyWallNanos()),
+                    doneAt - startedAt);
         }
         long count = completed.incrementAndGet();
         long total = receivedBytes.addAndGet(wire.length);
@@ -144,11 +165,15 @@ public final class NativeChunkDataServer implements AutoCloseable {
             this.output = output;
         }
 
-        byte[] request(long id, String dimension, int cx, int cz, long timeout)
+        record Reply(byte[] payload, long slotWaitNanos, long replyWallNanos) { }
+
+        Reply request(long id, String dimension, int cx, int cz, long timeout)
                 throws IOException, InterruptedException {
+            long startedAt = System.nanoTime();
             if (!slots.tryAcquire(timeout, TimeUnit.MILLISECONDS)) {
                 throw new IOException("native chunk pending request limit reached");
             }
+            long acquiredAt = System.nanoTime();
             CompletableFuture<byte[]> future = new CompletableFuture<>();
             try {
                 if (closed) throw new IOException("native chunk session replaced");
@@ -159,7 +184,8 @@ public final class NativeChunkDataServer implements AutoCloseable {
                     output.flush();
                 }
                 try {
-                    return future.get(timeout, TimeUnit.MILLISECONDS);
+                    byte[] payload = future.get(timeout, TimeUnit.MILLISECONDS);
+                    return new Reply(payload, acquiredAt - startedAt, System.nanoTime() - acquiredAt);
                 } catch (ExecutionException e) {
                     Throwable cause = e.getCause();
                     if (cause instanceof IOException io) throw io;

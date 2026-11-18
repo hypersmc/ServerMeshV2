@@ -35,9 +35,11 @@ configuration**, not manual provisioning on every restart.
   authenticated Gateway profile; the existing Paper adapter reports its
   **actual** Minecraft version to Gateway after it starts. Do not substitute
   another Paper JAR expecting Bootstrap to automatically upgrade or verify it.
-- World profile admission `worldProfile.enabled` can remain **false** while
-  old East/West worlds have different seeds. Enabling the separate Bootstrap
-  publisher does not automatically admit any existing or newly created shard.
+- Global admission `worldProfile.enabled` can remain **false** while East/West
+  have different seeds. **Each shard explicitly enrolled in
+  `worldProfile.bootstrap.shardSecrets` is still checked fail-closed** against
+  its central identity. Other, unenrolled shards keep their legacy admission
+  behavior. A successful bootstrap fetch never itself admits a shard.
 - The profile connection uses **mutual HMAC authentication, not TLS**.
   Profile bytes travel in cleartext. Expose TCP 25700 **only on trusted private
   networking**; never route it as an unauthenticated public service.
@@ -177,12 +179,13 @@ After the first successful Paper boot, inspect:
 [gateway] persistent node connected: shard=...
 ```
 
-Gateway's `/servermesh world` command will report `disabled` until
-worldProfile admission is explicitly enabled. When the profiles for all
-configured dimensions and existing shards match, enable admission and
-confirm `compatible`; deliberately test one mismatched new shard in a
-non-production environment to verify rejection. Keep the current draft PR
-unmerged until this live test succeeds.
+Gateway's `/servermesh world` reports `compatible`, `unverified`, or
+`mismatched` for the **enrolled test shard**, while unenrolled East/West
+continue reporting `disabled` until global enforcement is enabled. Once
+all existing shards and dimensions match, enable global profile admission.
+Deliberately test a seed mismatch on a **separate disposable test shard**
+to verify rejection. Keep the current draft PR unmerged until this live
+test succeeds.
 
 **Current scope:** startup wrapper plus signed profile fetch and safe
 first-boot initialization. Automatic deployment of Paper JARs, advanced

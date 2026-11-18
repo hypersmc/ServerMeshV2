@@ -2,6 +2,8 @@ package com.servermesh.gateway.config;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 /**
  * Central, read-only contract for which worlds may become authoritative.
@@ -14,6 +16,15 @@ public final class WorldProfileSettings {
     public String revision = "r1";
     public String minecraftVersion = "";
     public List<Dimension> dimensions = new ArrayList<>();
+
+    /** Explicitly enabled, per-shard authenticated pre-start profile delivery. */
+    public Bootstrap bootstrap = new Bootstrap();
+
+    public static final class Bootstrap {
+        public boolean enabled = false;
+        /** Unique random per-shard secrets; never put real keys in committed sample configs. */
+        public Map<String, String> shardSecrets = new LinkedHashMap<>();
+    }
 
     public static final class Dimension {
         public String dimension = "minecraft:overworld";

@@ -253,6 +253,25 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
         return runSync(() -> chunkSnapshots.makeChunkSnapshot(request.chunkX(), request.chunkZ()));
     }
 
+    /**
+     * Native TCP two-stage capture: ownership and all live Bukkit reads stay
+     * on the Paper sync runner. Completion performs only immutable-snapshot
+     * palette scanning on the bounded encoding worker.
+     */
+    public PaperChunkSnapshotService.PreparedNativeChunk prepareNativeChunk(
+            ChunkSnapshotRequest request) throws Exception {
+        PaperNodeConfig config = config();
+        if (!config.ownsChunkWithOverlap(request.chunkX(), request.chunkZ())) {
+            throw new IllegalArgumentException("chunk is outside shard bounds: "
+                    + request.chunkX() + "," + request.chunkZ());
+        }
+        return runSync(() -> chunkSnapshots.prepareNativeChunk(request.chunkX(), request.chunkZ()));
+    }
+
+    public ChunkSnapshot completeNativeChunk(PaperChunkSnapshotService.PreparedNativeChunk captured) {
+        return chunkSnapshots.completeNativeChunk(captured);
+    }
+
     @Override
     public Ack prewarmChunks(PrewarmChunksRequest request) throws Exception {
         PaperNodeConfig config = config();

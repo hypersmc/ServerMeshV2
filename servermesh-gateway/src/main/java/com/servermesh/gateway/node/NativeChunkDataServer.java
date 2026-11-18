@@ -48,6 +48,8 @@ public final class NativeChunkDataServer implements AutoCloseable {
     void serve(Socket socket, InputStream source) {
         Session session = null;
         String shardId = null;
+        String phase = "authenticating";
+        long registeredAtNanos = -1L;
         try (socket) {
             socket.setSoTimeout(10000); // bounded authentication
             DataInputStream input = new DataInputStream(source);
@@ -61,6 +63,8 @@ public final class NativeChunkDataServer implements AutoCloseable {
             session = new Session(socket, output);
             Session previous = sessions.put(shardId, session);
             if (previous != null) previous.close("replaced by a new native chunk connection");
+            registeredAtNanos = System.nanoTime();
+            phase = "reading responses";
             System.out.printf("[gateway] native chunk TCP connected shard=%s%n", shardId);
             while (!closed && !socket.isClosed()) {
                 NativeChunkDataProtocol.Response response = NativeChunkDataProtocol.readResponse(input);
@@ -68,8 +72,18 @@ public final class NativeChunkDataServer implements AutoCloseable {
             }
         } catch (Exception e) {
             if (!closed) {
-                System.err.printf("[gateway] native chunk TCP disconnected shard=%s: %s%n",
-                        shardId == null ? "unverified" : shardId, e.getMessage());
+                long uptimeMillis = registeredAtNanos < 0L ? 0L
+                        : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - registeredAtNanos);
+                String explanation = e.getMessage();
+                if (explanation == null || explanation.isBlank()) {
+                    explanation = e instanceof java.io.EOFException
+                            ? "Paper closed the native chunk stream"
+                            : "(no exception message)";
+                }
+                System.err.printf(
+                        "[gateway] native chunk TCP disconnected shard=%s phase=%s uptimeMs=%d cause=%s: %s%n",
+                        shardId == null ? "unverified" : shardId, phase, uptimeMillis,
+                        e.getClass().getSimpleName(), explanation);
             }
         } finally {
             if (session != null) {

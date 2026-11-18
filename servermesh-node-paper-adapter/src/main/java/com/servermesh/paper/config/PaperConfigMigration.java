@@ -62,7 +62,7 @@ public final class PaperConfigMigration {
                 Path preview = new File(plugin.getDataFolder(), "config.migrated.yml").toPath();
                 if (!Files.exists(preview)) {
                     if (Files.getFileStore(original.toPath()).supportsFileAttributeView("posix")) {
-                        Files.createFile(preview, PosixFilePermissions.asFileAttribute("rw-------"));
+                        Files.createFile(preview, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
                     } else {
                         Files.createFile(preview);
                     }

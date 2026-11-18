@@ -71,7 +71,7 @@ not an arbitrary value already present on a different shard.
     "bootstrap": {
       "enabled": true,
       "shardSecrets": {
-        "overworld-main-test": "REPLACE_WITH_64_HEX_RANDOM_CHARACTERS"
+        "overworld-main-test": ""
       }
     }
   }
@@ -81,8 +81,8 @@ not an arbitrary value already present on a different shard.
 This is a **section of gateway.json**: retain the rest of your existing config,
 especially `shards`, Pterodactyl endpoint addresses, persistent transport
 settings and private shared secrets. The Gateway must already have a route
-for `overworld-main-test`. The example placeholder is intentionally invalid;
-generate a unique 32-byte random per-shard secret using `openssl rand -hex 32`.
+for `overworld-main-test`. The empty example value is intentionally invalid; generate a unique 32-byte
+random per-shard secret using `openssl rand -hex 32`.
 **Do not commit it.** Keep it in the private Gateway configuration. The launcher
 reads its matching secret only from an environment variable, never from command
 arguments or a copied Gateway JSON file.

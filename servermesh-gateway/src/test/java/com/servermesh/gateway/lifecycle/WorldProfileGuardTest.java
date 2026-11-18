@@ -111,6 +111,21 @@ class WorldProfileGuardTest {
     }
 
     @Test
+    void reportsUnverifiedMismatchedCompatibleAndDisabledSeparately() {
+        PersistentNodeRegistry registry = new PersistentNodeRegistry();
+        WorldProfileGuard enabled = guard(profile(), registry);
+        assertEquals(WorldProfileGuard.Status.UNVERIFIED, enabled.assess(EAST).status());
+        status(registry, identity("1.21.7", 111L, "NORMAL", "vanilla", List.of("vanilla")));
+        assertEquals(WorldProfileGuard.Status.MISMATCHED, enabled.assess(EAST).status());
+        status(registry, correct());
+        assertEquals(WorldProfileGuard.Status.COMPATIBLE, enabled.assess(EAST).status());
+        registry.markDisconnected("east");
+        assertEquals(WorldProfileGuard.Status.UNVERIFIED, enabled.assess(EAST).status());
+        assertEquals(WorldProfileGuard.Status.DISABLED,
+                guard(new WorldProfileSettings(), registry).assess(EAST).status());
+    }
+
+    @Test
     void disabledModePreservesLegacyHttpAndDemoCompatibility() {
         WorldProfileSettings settings = new WorldProfileSettings();
         PersistentNodeRegistry registry = new PersistentNodeRegistry();

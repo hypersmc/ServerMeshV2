@@ -126,6 +126,32 @@ class WorldProfileGuardTest {
     }
 
     @Test
+    void bootstrapShardAloneIsGatedWhileExistingUnenrolledShardRemainsAvailable() {
+        WorldProfileSettings settings = profile();
+        settings.enabled = false;
+        settings.bootstrap.enabled = true;
+        settings.bootstrap.shardSecrets.put("east",
+                "2e7ad95f198a4f29a7b5019f3cc8bda8c722ce064cb36db135dcb61c892dcc78");
+        ShardRoute west = new ShardRoute("west", "http://127.0.0.1:2",
+                new RegionBounds(-100, -1, -100, 100));
+        PersistentNodeRegistry registry = new PersistentNodeRegistry();
+        WorldProfileGuard scoped = new WorldProfileGuard(settings, registry,
+                "1.21.7", List.of(EAST, west), 3000L);
+
+        assertTrue(scoped.enabled());
+        assertTrue(scoped.enforces(EAST));
+        assertFalse(scoped.enforces(west));
+        assertEquals(WorldProfileGuard.Status.UNVERIFIED, scoped.assess(EAST).status());
+        assertEquals(WorldProfileGuard.Status.DISABLED, scoped.assess(west).status());
+        assertTrue(scoped.check(west).compatible());
+        status(registry, correct());
+        assertEquals(WorldProfileGuard.Status.COMPATIBLE, scoped.assess(EAST).status());
+        status(registry, identity("1.21.7", 101L, "NORMAL", "vanilla", List.of("vanilla")));
+        assertEquals(WorldProfileGuard.Status.MISMATCHED, scoped.assess(EAST).status());
+        assertFalse(scoped.check(EAST).compatible());
+    }
+
+    @Test
     void disabledModePreservesLegacyHttpAndDemoCompatibility() {
         WorldProfileSettings settings = new WorldProfileSettings();
         PersistentNodeRegistry registry = new PersistentNodeRegistry();

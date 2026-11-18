@@ -135,6 +135,16 @@ public final class GatewayConfig {
     /** Optional: route frequent /entities/near and /players/near polling through persistent request/reply. */
     public boolean persistentTransportUseForStreamingQueries = false;
 
+    /** Opt in to sending chunk prewarm requests on persistent control TCP instead of HTTP. */
+    public boolean persistentTransportUseForPrewarm = false;
+
+    /** Opt in to block mutation request/reply over control TCP (large snapshot reply).
+     * An ambiguous TCP mutation is never automatically retried over HTTP. */
+    public boolean persistentTransportUseForBlockMutations = false;
+
+    /** Give a large authoritative mutation snapshot more time than small controls. */
+    public long persistentTransportBlockMutationTimeoutMillis = 8000L;
+
     /** Apply Paper/plugin-originated live block deltas pushed over the persistent transport. */
     public boolean paperLiveBlockBridgeEnabled = true;
 

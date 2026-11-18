@@ -32,6 +32,8 @@ public final class PaperNodeConfig {
     public final boolean streamPaperEntities;
     /** Use a Bukkit section snapshot to skip full-air vertical sections during snapshot capture. */
     public final boolean chunkSnapshotSkipEmptySections;
+    /** Native TCP only: assemble immutable palette on encoding threads. */
+    public final boolean chunkNativeAsyncAssemblyEnabled;
     /** Opt-in per-stage Paper snapshot and native TCP timing summaries. */
     public final boolean chunkPipelineTimingsEnabled;
     public final boolean chunkSnapshotCacheEnabled;
@@ -81,6 +83,7 @@ public final class PaperNodeConfig {
                             boolean fireServerMeshBlockMutationEvent,
                             boolean streamPaperEntities,
                             boolean chunkSnapshotSkipEmptySections,
+                            boolean chunkNativeAsyncAssemblyEnabled,
                             boolean chunkPipelineTimingsEnabled,
                             boolean chunkSnapshotCacheEnabled,
                             long chunkSnapshotCacheTtlMillis,
@@ -130,6 +133,7 @@ public final class PaperNodeConfig {
         this.fireServerMeshBlockMutationEvent = fireServerMeshBlockMutationEvent;
         this.streamPaperEntities = streamPaperEntities;
         this.chunkSnapshotSkipEmptySections = chunkSnapshotSkipEmptySections;
+        this.chunkNativeAsyncAssemblyEnabled = chunkNativeAsyncAssemblyEnabled;
         this.chunkPipelineTimingsEnabled = chunkPipelineTimingsEnabled;
         this.chunkSnapshotCacheEnabled = chunkSnapshotCacheEnabled;
         this.chunkSnapshotCacheTtlMillis = Math.max(250L, chunkSnapshotCacheTtlMillis);
@@ -194,6 +198,7 @@ public final class PaperNodeConfig {
                 config.getBoolean("fireServerMeshBlockMutationEvent", true),
                 config.getBoolean("streamPaperEntities", true),
                 config.getBoolean("chunkSnapshotCache.skipEmptySections", true),
+                config.getBoolean("chunkNativeAsyncAssemblyEnabled", true),
                 config.getBoolean("chunkPipelineTimingsEnabled", false),
                 config.getBoolean("chunkSnapshotCache.enabled", true),
                 config.getLong("chunkSnapshotCache.ttlMillis", 30000L),

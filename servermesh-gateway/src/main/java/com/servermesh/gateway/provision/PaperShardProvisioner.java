@@ -185,7 +185,7 @@ public final class PaperShardProvisioner {
                     + "requires an explicit vanilla NORMAL -64..320 Overworld profile with a seed");
         }
         if (expected.enabledDatapacks == null || expected.enabledDatapacks.isEmpty()
-                || !ALLOWED_PACKS.containsAll(expected.enabledDatapacks())) {
+                || !ALLOWED_PACKS.containsAll(expected.enabledDatapacks)) {
             throw new IllegalArgumentException("custom/unspecified datapack provisioning is not automatic; "
                     + "stage pack contents and verify them separately before initializing this world");
         }

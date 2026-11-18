@@ -156,6 +156,18 @@ class PaperShardProvisionerTest {
     }
 
     @Test
+    void operatorEditingPropertiesBetweenDryRunAndApplyStopsStage() throws Exception {
+        Fixture f = fixture();
+        PaperShardProvisioner.Plan plan = inspect(f);
+        String changed = Files.readString(f.properties()).replace("server-port=25701", "server-port=25710");
+        Files.writeString(f.properties(), changed);
+        assertThrows(java.io.IOException.class, () -> PaperShardProvisioner.apply(plan));
+        assertEquals(changed, Files.readString(f.properties()));
+        assertFalse(Files.exists(plan.manifest()));
+        assertFalse(Files.exists(f.paperDir().resolve("server.properties.before-servermesh-provision")));
+    }
+
+    @Test
     void worldArrivingBetweenDryRunAndApplyStopsStage() throws Exception {
         Fixture f = fixture();
         PaperShardProvisioner.Plan plan = inspect(f);

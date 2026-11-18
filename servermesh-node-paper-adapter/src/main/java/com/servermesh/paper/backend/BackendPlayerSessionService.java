@@ -399,9 +399,16 @@ public final class BackendPlayerSessionService implements Listener {
         String normalized = suppliedName == null ? "" : suppliedName.toLowerCase(Locale.ROOT);
         LoginTicket ticket = pendingByLoginUsername.remove(normalized);
         if (ticket == null) {
-            if (suppliedName != null && normalized.startsWith(config.backendPlayerSyntheticPrefix.toLowerCase(Locale.ROOT))) {
+            boolean synthetic = !normalized.isBlank()
+                    && normalized.startsWith(config.backendPlayerSyntheticPrefix.toLowerCase(Locale.ROOT));
+            if (BackendTicketAdmission.rejectMissingTicket(config.backendPlayerSessionsEnabled, synthetic)) {
+                // Paper intentionally runs in offline mode for the gateway's private
+                // synthetic player sessions. Never allow a non-ticketed public player
+                // through that listener when backend sessions are enabled.
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
-                        Component.text("Invalid or expired ServerMesh backend login ticket"));
+                        Component.text("ServerMesh private Paper backend: valid gateway login ticket required"));
+                plugin.getLogger().warning("Rejected non-ticketed direct Paper login (shard="
+                        + config.shardId + ", synthetic=" + synthetic + ")");
             }
             return;
         }
@@ -431,6 +438,11 @@ public final class BackendPlayerSessionService implements Listener {
         Player player = event.getPlayer();
         LoginTicket ticket = admittedByPlayerId.remove(player.getUniqueId());
         if (ticket == null) {
+            // Defense in depth if another plugin changed an AsyncPreLogin result:
+            // do not let a direct offline-mode login survive PlayerJoinEvent.
+            if (BackendTicketAdmission.rejectJoinWithoutAdmission(config().backendPlayerSessionsEnabled)) {
+                player.kick(Component.text("ServerMesh private Paper backend: missing gateway admission"));
+            }
             return;
         }
         if (config().backendPlayerHideJoinQuitMessages) {

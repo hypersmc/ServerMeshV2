@@ -56,6 +56,9 @@ playerCommandConsoleProxy:
 # so the first request builds a snapshot and later requests reuse it until the TTL expires or a
 # Paper block event / mesh block mutation marks that chunk dirty.
 chunkSnapshotCache:
+  # 0.2.6.3: skip all-air vertical sections when capturing Paper chunk snapshots.
+  # Set false to revert to the full-height legacy scan for troubleshooting.
+  skipEmptySections: true
   enabled: true
   ttlMillis: 30000
   maxEntries: 768

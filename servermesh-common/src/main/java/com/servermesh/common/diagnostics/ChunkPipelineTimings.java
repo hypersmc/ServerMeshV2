@@ -35,8 +35,8 @@ public final class ChunkPipelineTimings {
     }
 
     /** Do not call unless every stage succeeded. Cumulative averages since start. */
-    public synchronized void record(long... stageNanos) {
-        if (!enabled) return;
+    public synchronized long record(long... stageNanos) {
+        if (!enabled) return 0L;
         if (stageNanos.length != totals.length) {
             throw new IllegalArgumentException("Expected " + totals.length + " stages; got " + stageNanos.length);
         }
@@ -57,5 +57,6 @@ public final class ChunkPipelineTimings {
             }
             log.accept(summary.toString());
         }
+        return count;
     }
 }

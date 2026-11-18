@@ -25,8 +25,14 @@ public final class GatewayConfig {
     /** Transport adapter used by the gateway for request/reply node calls. Current demo supports http-json. */
     public String nodeTransport = "http-json";
 
-    /** Experimental v1 paletted/DEFLATE full-chunk transfer, off by default. */
+    /** Experimental v1 native TCP binary chunk transfers over a dedicated data socket on port 25700. */
     public boolean chunkSnapshotBinaryTransportEnabled = false;
+
+    /** Required when native chunks are enabled; generate with openssl rand -hex 32. */
+    public String nativeChunkTransportSharedSecret = "";
+
+    /** Per-chunk native data request timeout. */
+    public long nativeChunkTransportTimeoutMillis = 8000L;
 
     /** Create one private Minecraft protocol session to the authoritative Paper shard for each gateway player. */
     public boolean backendPlayerSessionsEnabled = true;

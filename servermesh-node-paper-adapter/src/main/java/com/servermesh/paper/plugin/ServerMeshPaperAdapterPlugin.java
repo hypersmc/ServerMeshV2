@@ -18,6 +18,7 @@ import com.servermesh.paper.event.PaperWorldEventListener;
 import com.servermesh.paper.http.PaperHttpRouteRegistrar;
 import com.servermesh.paper.http.PaperMeshHttpServer;
 import com.servermesh.paper.http.PaperNodeActionService;
+import com.servermesh.paper.transport.NativeChunkDataClient;
 import com.servermesh.paper.live.PaperLiveDeltaService;
 import com.servermesh.paper.player.PaperPlayerAuthorityService;
 import com.servermesh.paper.portal.PaperPortalService;
@@ -57,6 +58,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
 
     private final Map<Long, Long> simulationChunkTickets = new ConcurrentHashMap<>();
     private PersistentNodeStatusClient persistentTransport;
+    private NativeChunkDataClient nativeChunkData;
     private TestBlocksCommand testBlocksCommand;
     private PaperBlockDataCommandDispatcher blockDataCommands;
     private PaperBlockEntityService blockEntities;
@@ -185,6 +187,13 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
             return;
         }
         startPersistentTransport();
+        try {
+            startNativeChunkTransport();
+        } catch (IllegalArgumentException e) {
+            getLogger().severe("Native chunk TCP cannot start: " + e.getMessage());
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
         Bukkit.getPluginManager().registerEvents(new PaperWorldEventListener(
                 this,
                 () -> config,
@@ -217,6 +226,10 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
     public void onDisable() {
         if (backendPlayers != null) {
             backendPlayers.shutdown();
+        }
+        if (nativeChunkData != null) {
+            nativeChunkData.close();
+            nativeChunkData = null;
         }
         if (persistentTransport != null) {
             persistentTransport.close();
@@ -304,6 +317,22 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 nodeActions::handlePersistentRequest
         );
         persistentTransport.start();
+    }
+
+    private void startNativeChunkTransport() {
+        if (!getConfig().getBoolean("nativeChunkTransport.enabled", false)) {
+            return;
+        }
+        if (!config.persistentTransportEnabled) {
+            throw new IllegalArgumentException("native chunk TCP requires persistentTransport.enabled=true");
+        }
+        String secret = getConfig().getString("nativeChunkTransport.sharedSecret", "");
+        nativeChunkData = new NativeChunkDataClient(
+                config.shardId, config.gatewayTransportHost, config.gatewayTransportPort,
+                secret, MAPPER, nodeActions::chunkSnapshot);
+        nativeChunkData.start();
+        getLogger().info("Native chunk TCP enabled (separate connection to gateway "
+                + config.gatewayTransportHost + ":" + config.gatewayTransportPort + ")");
     }
 
     private void reloadLocalConfig() {

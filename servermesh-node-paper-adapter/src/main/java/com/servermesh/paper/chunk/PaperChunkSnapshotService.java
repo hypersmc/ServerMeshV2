@@ -1,6 +1,7 @@
 package com.servermesh.paper.chunk;
 
 import com.servermesh.common.blockentity.BlockEntitySnapshot;
+import com.servermesh.common.diagnostics.ChunkPipelineTimings;
 import com.servermesh.common.world.ChunkBiome;
 import com.servermesh.common.world.ChunkBlock;
 import com.servermesh.common.world.ChunkKey;
@@ -37,6 +38,7 @@ public final class PaperChunkSnapshotService {
     private final Supplier<World> worldSupplier;
     private final ChunkToucher chunkToucher;
     private final BlockEntitySnapshotProvider blockEntitySnapshotProvider;
+    private final ChunkPipelineTimings stageTimings;
 
     private final Map<Long, CachedChunkSnapshot> snapshotCache = new ConcurrentHashMap<>();
     private final AtomicLong cacheHits = new AtomicLong();
@@ -58,6 +60,10 @@ public final class PaperChunkSnapshotService {
         this.worldSupplier = worldSupplier;
         this.chunkToucher = chunkToucher;
         this.blockEntitySnapshotProvider = blockEntitySnapshotProvider;
+        PaperNodeConfig initialConfig = configSupplier.get();
+        this.stageTimings = new ChunkPipelineTimings(initialConfig.chunkPipelineTimingsEnabled,
+                "paper-capture", initialConfig.shardId, plugin.getLogger()::info,
+                "Acquire", "SectionCopy", "BlockScan", "Biomes", "Total");
     }
 
     public ChunkSnapshot makeChunkSnapshot(int chunkX, int chunkZ) {
@@ -109,6 +115,7 @@ public final class PaperChunkSnapshotService {
     }
 
     private ChunkSnapshot buildChunkSnapshotUncached(int chunkX, int chunkZ) {
+        long totalStart = stageTimings.enabled() ? System.nanoTime() : 0L;
         PaperNodeConfig config = config();
         World world = world();
         if (config.loadChunksOnDemand) {
@@ -116,6 +123,7 @@ public final class PaperChunkSnapshotService {
         }
         Chunk chunk = world.getChunkAt(chunkX, chunkZ);
         chunkToucher.touch(chunkX, chunkZ, "chunk-snapshot");
+        long acquiredAt = stageTimings.enabled() ? System.nanoTime() : 0L;
         int minY = config.effectiveSnapshotMinY(world);
         int maxYInclusive = config.effectiveSnapshotMaxYInclusive(world);
         int baseX = chunkX << 4;
@@ -134,6 +142,7 @@ public final class PaperChunkSnapshotService {
                 ? ChunkSectionScanPlan.full(minY, maxYInclusive)
                 : ChunkSectionScanPlan.nonEmpty(world.getMinHeight(), minY, maxYInclusive,
                         sectionSnapshot::isSectionEmpty);
+        long sectionsReadyAt = stageTimings.enabled() ? System.nanoTime() : 0L;
         int scannedLayers = 0;
         for (ChunkSectionScanPlan.Span span : spans) {
             scannedLayers += span.blockLayers();
@@ -159,9 +168,16 @@ public final class PaperChunkSnapshotService {
                 }
             }
         }
+        long blocksReadyAt = stageTimings.enabled() ? System.nanoTime() : 0L;
         // Biomes are not block sections; keep every sample, including sky/cave
         // sections which contained no solid blocks.
         collectBiomeSamples(world, baseX, baseZ, minY, maxYInclusive, biomes);
+        if (stageTimings.enabled()) {
+            long doneAt = System.nanoTime();
+            // Pure Paper sync-thread wall time; cache hits do not reach this path.
+            stageTimings.record(acquiredAt - totalStart, sectionsReadyAt - acquiredAt,
+                    blocksReadyAt - sectionsReadyAt, doneAt - blocksReadyAt, doneAt - totalStart);
+        }
         long elapsedNanos = System.nanoTime() - startedAtNanos;
         long built = uncachedBuildCount.incrementAndGet();
         long nanosTotal = uncachedBuildNanos.addAndGet(elapsedNanos);

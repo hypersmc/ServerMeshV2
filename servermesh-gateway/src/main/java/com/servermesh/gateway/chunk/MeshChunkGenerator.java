@@ -78,9 +78,18 @@ public final class MeshChunkGenerator implements Generator {
 
         if (diagnostics != null) diagnostics.requested(dimension, owner.shardId(), chunkX, chunkZ);
         try {
+            boolean timing = diagnostics != null && diagnostics.enabled();
+            long startedAt = timing ? System.nanoTime() : 0L;
             ChunkSnapshot snapshot = shardClient.chunkSnapshot(owner, chunkX, chunkZ);
+            long fetchedAt = timing ? System.nanoTime() : 0L;
             blockEntityStore.applySnapshot(snapshot);
+            long entitiesAt = timing ? System.nanoTime() : 0L;
             ChunkSnapshotApplier.applyToGeneration(unit, snapshot);
+            if (timing) {
+                long doneAt = System.nanoTime();
+                diagnostics.generationTiming(owner.shardId(), fetchedAt - startedAt,
+                        entitiesAt - fetchedAt, doneAt - entitiesAt, doneAt - startedAt);
+            }
             if (diagnostics != null) diagnostics.completed(owner.shardId());
         } catch (Exception e) {
             String message = String.valueOf(e.getMessage());

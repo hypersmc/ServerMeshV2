@@ -11,6 +11,12 @@
     <packaging>jar</packaging>
 
     <dependencies>
+        <!-- Pure Java X.509 CSR/CA/identity generation: no shell or host root access. -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcpkix-jdk18on</artifactId>
+            <version>1.78.1</version>
+        </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

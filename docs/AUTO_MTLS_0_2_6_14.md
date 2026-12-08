@@ -1,4 +1,9 @@
-# ServerMesh 0.2.6.14: automatic, host-independent mTLS enrollment
+# ServerMesh 0.2.6.14+: automatic, host-independent mTLS enrollment
+
+**0.2.6.16 update:** With automatic mTLS enrollment, native chunk TCP
+reuses each shard's existing private enrollment token for its HMAC challenge.
+The separate native `sharedSecret` can stay empty in Gateway and Paper.
+Manually managed TLS certificates still require an explicit shared secret.
 
 **Goal:** A Pterodactyl/Docker user should not need administrator/root access,
 shell commands, Docker mounts, \`openssl\`, \`keytool\`, additional network
@@ -17,7 +22,9 @@ private keys and submit signed CSRs; only public signed certificates return.
    \`gateway.json\` and exits with a message to configure shards.
 3. Edit the existing Gateway \`gateway.json\` using the Pterodactyl file
    manager. Configure \`routing.shards\`, private TCP host/port,
-   \`nativeChunkTransportSharedSecret\` and other required settings.
+    and other required settings. In automatic mTLS mode, leave
+    `transport.nativeChunkTransportSharedSecret` empty; Gateway derives each
+    shard's native HMAC key from its enrollment token.
    Leave \`transport.autoMeshCertificates: true\` (the default).
 4. **Restart Gateway**. It creates a private CA, gateway identity, truststore
    and per-shard enrollment keys in **\`servermesh-security/\`** next to its
@@ -35,7 +42,7 @@ private keys and submit signed CSRs; only public signed certificates return.
      gatewayPort: 25700
    nativeChunkTransport:
      enabled: true
-     sharedSecret: "THE_EXISTING_PRIVATE_NATIVE_CHUNK_SECRET"
+     sharedSecret: ""   # auto mode uses meshSecurity.enrollmentToken
    ~~~
 6. Start Paper West and East. Each adapter connects to the private Gateway
    TCP port using a one-time TLS enrollment handshake, authenticates the

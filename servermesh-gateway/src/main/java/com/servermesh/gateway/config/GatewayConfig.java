@@ -33,11 +33,11 @@ public final class GatewayConfig {
     /** Expected loaded-world identity. Disabled until all shards have been audited and configured. */
     public WorldProfileSettings worldProfile = new WorldProfileSettings();
 
-    /** Transport adapter used by the gateway for request/reply node calls. Current demo supports http-json. */
-    public String nodeTransport = "http-json";
+    /** Strict internal mTLS request/reply; HTTP fallback is no longer supported. */
+    public String nodeTransport = "tcp-only";
 
     /** Experimental v1 native TCP binary chunk transfers over a dedicated data socket on port 25700. */
-    public boolean chunkSnapshotBinaryTransportEnabled = false;
+    public boolean chunkSnapshotBinaryTransportEnabled = true;
 
     /** Required when native chunks are enabled; generate with openssl rand -hex 32. */
     public String nativeChunkTransportSharedSecret = "";
@@ -121,7 +121,7 @@ public final class GatewayConfig {
     public boolean persistentTransportPreferredForHealth = true;
 
     /** Allow HTTP /health as a fallback until all node implementations use persistent status. */
-    public boolean persistentTransportHealthFallbackToHttp = true;
+    public boolean persistentTransportHealthFallbackToHttp = false;
 
     /** Maximum age of a persistent STATUS message before the shard is considered unhealthy. */
     public long persistentTransportHeartbeatTimeoutMillis = 3000L;
@@ -133,17 +133,17 @@ public final class GatewayConfig {
     public long persistentTransportRequestTimeoutMillis = 1500L;
 
     /** Fall back to HTTP if a persistent request fails or times out. Keep true while migrating. */
-    public boolean persistentTransportRequestReplyFallbackToHttp = true;
+    public boolean persistentTransportRequestReplyFallbackToHttp = false;
 
     /** Optional: route frequent /entities/near and /players/near polling through persistent request/reply. */
-    public boolean persistentTransportUseForStreamingQueries = false;
+    public boolean persistentTransportUseForStreamingQueries = true;
 
     /** Opt in to sending chunk prewarm requests on persistent control TCP instead of HTTP. */
-    public boolean persistentTransportUseForPrewarm = false;
+    public boolean persistentTransportUseForPrewarm = true;
 
     /** Opt in to block mutation request/reply over control TCP (large snapshot reply).
      * An ambiguous TCP mutation is never automatically retried over HTTP. */
-    public boolean persistentTransportUseForBlockMutations = false;
+    public boolean persistentTransportUseForBlockMutations = true;
 
     /** Give a large authoritative mutation snapshot more time than small controls. */
     public long persistentTransportBlockMutationTimeoutMillis = 8000L;

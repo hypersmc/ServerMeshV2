@@ -6,6 +6,7 @@ import com.servermesh.common.routing.ShardRoute;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
 import com.servermesh.common.world.NativeChunkDataProtocol;
+import com.servermesh.common.security.MeshTls;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -64,6 +65,7 @@ public final class NativeChunkDataServer implements AutoCloseable {
             DataInputStream input = new DataInputStream(source);
             DataOutputStream output = new DataOutputStream(socket.getOutputStream());
             shardId = NativeChunkDataProtocol.serverHandshake(input, output, sharedSecret);
+            MeshTls.requireShard(socket, shardId);
             if (!allowedShards.contains(shardId)) {
                 throw new IOException("native chunk connection for unconfigured shard " + shardId);
             }

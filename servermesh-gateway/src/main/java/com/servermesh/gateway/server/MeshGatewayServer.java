@@ -13,6 +13,8 @@ import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.config.GatewayConfig;
 import com.servermesh.gateway.config.GatewayConfigMigration;
 import com.servermesh.gateway.config.GatewayConfigLayout;
+import com.servermesh.gateway.security.GatewayMeshSecurity;
+import com.servermesh.common.security.MeshTls;
 import com.servermesh.gateway.security.GatewayPlayerAuthentication;
 import com.servermesh.gateway.entity.EntityStreamManager;
 import com.servermesh.gateway.entity.PortalEntityProjectionManager;
@@ -80,6 +82,11 @@ public final class MeshGatewayServer {
         // stopping Minestom, then close backend sessions and private listeners.
         System.setProperty("minestom.shutdown-on-signal", "false");
         GatewayConfig config = loadConfig();
+        if (config.shards.isEmpty()) {
+            System.out.println("[gateway] no shards configured. Edit gateway.json and restart. "
+                    + "Automatic mTLS CA and enrollment credentials will be created on the next start.");
+            return;
+        }
         // Validate public authentication policy before binding any mesh listeners.
         String playerAuthMode = GatewayPlayerAuthentication.validate(config);
         PlayerPersistenceStore playerPersistenceStore = new PlayerPersistenceStore(config);
@@ -94,9 +101,18 @@ public final class MeshGatewayServer {
                     + "chunkSnapshotBinaryTransportEnabled=true, persistentTransportEnabled=true "
                     + "and persistentTransportRequestReplyEnabled=true. HTTP is not supported.");
         }
-        // mTLS is mandatory for ALL mesh-side connections. Abort on missing
-        // certificates before initializing the public Minecraft listener.
-        com.servermesh.common.security.MeshTls.context();
+        // In ordinary hosted containers, create the private CA + tokens under
+        // the Gateway's own persistent working directory. Advanced installations
+        // may still supply SERVERMESH_TLS_* environment variables explicitly.
+        GatewayMeshSecurity autoSecurity = null;
+        if (config.autoMeshCertificates && !MeshTls.manualEnvironmentPresent()) {
+            Path configDirectory = Path.of(System.getProperty("config", "gateway.json"))
+                    .toAbsolutePath().normalize().getParent();
+            autoSecurity = new GatewayMeshSecurity(configDirectory, config.shards);
+            MeshTls.installAuto(autoSecurity.context(), true);
+        } else {
+            MeshTls.context();
+        }
         if (config.worldProfile != null && config.worldProfile.enabled && !config.persistentTransportEnabled) {
             throw new IllegalArgumentException("worldProfile enforcement requires persistentTransportEnabled=true");
         }
@@ -124,12 +140,14 @@ public final class MeshGatewayServer {
         NativeChunkDataServer nativeChunkData = null;
         if (config.persistentTransportEnabled) {
             persistentTransport = new PersistentTransportServer(MAPPER, persistentRegistry, config.persistentTransportHost, config.persistentTransportPort);
+            if (autoSecurity != null) persistentTransport.setAutoSecurity(autoSecurity);
             if (bootstrapProfiles != null) persistentTransport.setBootstrapProfiles(bootstrapProfiles);
             if (config.chunkSnapshotBinaryTransportEnabled) {
                 nativeChunkData = new NativeChunkDataServer(
                         config.nativeChunkTransportSharedSecret,
                         java.util.Set.copyOf(config.shards.stream().map(route -> route.shardId()).toList()),
                         MAPPER, config.chunkStreamDiagnosticsEnabled);
+                if (autoSecurity != null) nativeChunkData.setAutoSecurity(autoSecurity);
                 persistentTransport.setNativeChunkDataServer(nativeChunkData);
             }
             persistentTransport.start();

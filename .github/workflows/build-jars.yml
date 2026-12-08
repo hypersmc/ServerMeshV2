@@ -27,6 +27,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Test Paper snapshot and gateway shutdown
+        run: mvn -B -pl servermesh-node-paper-adapter,servermesh-gateway -am test
       - name: Build all deployable JARs
         run: bash scripts/build.sh
       - name: Upload deployment bundle

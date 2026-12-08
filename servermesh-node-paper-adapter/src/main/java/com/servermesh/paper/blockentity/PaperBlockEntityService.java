@@ -544,10 +544,22 @@ public final class PaperBlockEntityService {
     }
 
     public BlockEntitySnapshot blockEntitySnapshot(org.bukkit.block.Block block) {
-        if (block == null || block.getType().isAir()) {
+        if (block == null) {
             return null;
         }
-        String type = block.getType().getKey().toString();
+        Material material = block.getType();
+        // Avoid registry-backed Material.isAir() in this full-chunk hot path.
+        if (material == Material.AIR || material == Material.CAVE_AIR || material == Material.VOID_AIR) {
+            return null;
+        }
+        // Chunk snapshots visit every non-air block. Only signs and supported
+        // containers need BlockState/revision data; reading ordinary terrain here
+        // creates unnecessary BlockStates and revision entries for stone, dirt, etc.
+        boolean supportedContainer = isBasicContainerMaterial(material);
+        if (!supportedContainer && !material.name().endsWith("_SIGN")) {
+            return null;
+        }
+        String type = material.getKey().toString();
         org.bukkit.block.BlockState state = block.getState();
         long now = System.currentTimeMillis();
         long revision = currentBlockEntityRevision(block);
@@ -578,7 +590,7 @@ public final class PaperBlockEntityService {
             );
         }
 
-        if (state instanceof Container container && isBasicContainerMaterial(block.getType())) {
+        if (state instanceof Container container && supportedContainer) {
             Inventory inventory = container.getInventory();
             return new BlockEntitySnapshot(
                     config().shardId,

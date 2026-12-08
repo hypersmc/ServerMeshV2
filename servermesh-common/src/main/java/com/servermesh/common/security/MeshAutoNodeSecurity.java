@@ -31,6 +31,16 @@ public final class MeshAutoNodeSecurity {
         Path passwordFile = dir.resolve("store-password");
         Path identityFile = dir.resolve("identity.p12");
         Path trustFile = dir.resolve("truststore.p12");
+        Path tokenMarker = dir.resolve("enrollment-token.sha256");
+        String currentTokenHash = "";
+        if (token != null && !token.isBlank()) {
+            MeshEnrollmentProtocol.validateToken(token);
+            currentTokenHash = java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(token.getBytes(StandardCharsets.US_ASCII)));
+        }
+        String previousTokenHash = Files.isRegularFile(tokenMarker, LinkOption.NOFOLLOW_LINKS)
+                ? Files.readString(tokenMarker, StandardCharsets.US_ASCII).strip() : "";
         boolean started = Files.exists(passwordFile, LinkOption.NOFOLLOW_LINKS)
                 || Files.exists(identityFile, LinkOption.NOFOLLOW_LINKS)
                 || Files.exists(trustFile, LinkOption.NOFOLLOW_LINKS);
@@ -62,7 +72,12 @@ public final class MeshAutoNodeSecurity {
             if (MeshCertificateTools.nearExpiry(priorCa)) {
                 throw new IOException("Gateway CA expires soon; coordinated CA rotation required");
             }
-            renew = MeshCertificateTools.nearExpiry(issued);
+            // If a shard was removed and later re-added, Gateway generates a
+            // NEW enrollment token. Detect it here and rotate the old key
+            // immediately rather than retrying a revoked valid-looking cert.
+            renew = MeshCertificateTools.nearExpiry(issued)
+                    || (!currentTokenHash.isEmpty()
+                        && !currentTokenHash.equals(previousTokenHash));
         }
         if (renew) {
             MeshEnrollmentProtocol.validateToken(token);
@@ -75,6 +90,16 @@ public final class MeshAutoNodeSecurity {
             if (!started) writePrivate(passwordFile, password.getBytes(StandardCharsets.US_ASCII));
             MeshCertificateTools.save(identityFile, identity, password);
             MeshCertificateTools.save(trustFile, trust, password);
+            Path tmpHash = Files.createTempFile(dir, ".mesh-token-", ".tmp");
+            try {
+                MeshCertificateTools.restrict(tmpHash);
+                Files.writeString(tmpHash, currentTokenHash, StandardCharsets.US_ASCII);
+                Files.move(tmpHash, tokenMarker,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tmpHash);
+            }
             System.out.printf("[servermesh] shard=%s %s local mTLS identity in %s%n",
                     shardId, started ? "renewed" : "enrolled", dir);
         }

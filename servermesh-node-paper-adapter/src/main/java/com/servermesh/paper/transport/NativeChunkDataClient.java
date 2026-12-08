@@ -6,6 +6,7 @@ import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
 import com.servermesh.common.world.ChunkSnapshotRequest;
 import com.servermesh.common.world.NativeChunkDataProtocol;
+import com.servermesh.common.security.MeshTls;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -97,8 +98,7 @@ public final class NativeChunkDataClient implements AutoCloseable {
         while (running) {
             String phase = "connecting";
             long authenticatedAtNanos = -1L;
-            try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(host, port), 3000);
+            try (Socket socket = MeshTls.connect(host, port)) {
                 phase = "authenticating";
                 socket.setTcpNoDelay(true);
                 socket.setSoTimeout(10000); // authentication must finish promptly

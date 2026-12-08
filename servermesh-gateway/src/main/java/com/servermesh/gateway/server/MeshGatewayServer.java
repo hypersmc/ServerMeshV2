@@ -23,12 +23,10 @@ import com.servermesh.gateway.lifecycle.OfflineGuardrails;
 import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
 import com.servermesh.gateway.lifecycle.WorldProfileGuard;
 import com.servermesh.gateway.provision.GatewayBootstrapProfiles;
-import com.servermesh.gateway.node.NodeClientFactory;
 import com.servermesh.gateway.node.PersistentNodeRegistry;
-import com.servermesh.gateway.node.PersistentRequestReplyMeshNodeClient;
 import com.servermesh.gateway.node.PersistentTransportServer;
 import com.servermesh.gateway.node.NativeChunkDataServer;
-import com.servermesh.gateway.node.HttpMeshNodeClient;
+import com.servermesh.gateway.node.TcpOnlyMeshNodeClient;
 import com.servermesh.gateway.player.GatewayPlayerSnapshots;
 import com.servermesh.gateway.player.PlayerDimensionManager;
 import com.servermesh.gateway.player.PlayerFallDamageRouter;
@@ -87,10 +85,17 @@ public final class MeshGatewayServer {
         PlayerDimensionManager playerDimensionManager = new PlayerDimensionManager(config);
         RegionDirectory directory = new RegionDirectory(config.shards);
 
-        if (config.chunkSnapshotBinaryTransportEnabled
-                && (!config.persistentTransportEnabled || !config.persistentTransportRequestReplyEnabled)) {
-            throw new IllegalArgumentException("native chunk data requires persistent mesh transport and request/reply enabled");
+        if (!"tcp-only".equalsIgnoreCase(config.nodeTransport)
+                || !config.chunkSnapshotBinaryTransportEnabled
+                || !config.persistentTransportEnabled
+                || !config.persistentTransportRequestReplyEnabled) {
+            throw new IllegalArgumentException("0.2.6.13 requires nodeTransport=tcp-only, "
+                    + "chunkSnapshotBinaryTransportEnabled=true, persistentTransportEnabled=true "
+                    + "and persistentTransportRequestReplyEnabled=true. HTTP is not supported.");
         }
+        // mTLS is mandatory for ALL mesh-side connections. Abort on missing
+        // certificates before initializing the public Minecraft listener.
+        com.servermesh.common.security.MeshTls.context();
         if (config.worldProfile != null && config.worldProfile.enabled && !config.persistentTransportEnabled) {
             throw new IllegalArgumentException("worldProfile enforcement requires persistentTransportEnabled=true");
         }
@@ -129,22 +134,11 @@ public final class MeshGatewayServer {
             persistentTransport.start();
         }
 
-        MeshNodeClient baseShardClient = NodeClientFactory.create(config, MAPPER);
-        if (config.chunkSnapshotBinaryTransportEnabled) {
-            if (!(baseShardClient instanceof HttpMeshNodeClient cachingClient)) {
-                throw new IllegalStateException("native chunk transport requires the caching gateway node client");
-            }
-            cachingClient.useNativeChunkTransport(nativeChunkData, config.nativeChunkTransportTimeoutMillis);
-        }
-        MeshNodeClient shardClient = baseShardClient;
-        if (config.persistentTransportEnabled && config.persistentTransportRequestReplyEnabled && persistentTransport != null) {
-            shardClient = new PersistentRequestReplyMeshNodeClient(MAPPER, baseShardClient, persistentTransport, config);
-            System.out.println("[gateway] persistent request/reply enabled for small node operations; HTTP remains fallback/debug");
-            if (config.chunkSnapshotBinaryTransportEnabled) {
-                System.out.printf("[gateway] native binary chunk TCP enabled on %s:%d (separate data socket)%n",
-                        config.persistentTransportHost, config.persistentTransportPort);
-            }
-        }
+        MeshNodeClient shardClient = new TcpOnlyMeshNodeClient(
+                persistentTransport, nativeChunkData, persistentRegistry, config);
+        System.out.printf("[gateway] STRICT mTLS-only mesh transport on %s:%d; "
+                        + "native chunk TCP + JSONL request/reply; HTTP fallback REMOVED%n",
+                config.persistentTransportHost, config.persistentTransportPort);
 
         String buildVersion = ServerMeshBuild.version();
         System.out.println("[gateway] ServerMeshV2 build version=" + buildVersion);
@@ -200,6 +194,7 @@ public final class MeshGatewayServer {
         blockInteractionRouter.setPlayerRespawnResolver(playerRespawnResolver);
         OfflineGuardrails offlineGuardrails = new OfflineGuardrails(authorityRouter, entityStreamManager, playerVisibilityManager);
         PaperLiveBlockBridge paperLiveBlockBridge = new PaperLiveBlockBridge(config, directory, healthMonitor, meshInstances, MAPPER, blockEntityStore);
+        paperLiveBlockBridge.setShardClient(shardClient);
         if (persistentTransport != null) {
             persistentTransport.setPushHandler((shardId, operation, payload) -> {
                 paperLiveBlockBridge.handlePush(shardId, operation, payload);

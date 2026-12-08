@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.node.MeshNodeStatus;
 import com.servermesh.common.world.NativeChunkDataProtocol;
 import com.servermesh.common.world.BootstrapProfileProtocol;
+import com.servermesh.common.security.MeshTls;
 import com.servermesh.gateway.provision.GatewayBootstrapProfiles;
 
 import java.io.BufferedReader;
@@ -113,7 +114,7 @@ public final class PersistentTransportServer implements AutoCloseable {
     public void start() throws Exception {
         if (running) return;
         running = true;
-        serverSocket = new ServerSocket(port, 128, java.net.InetAddress.getByName(host));
+        serverSocket = MeshTls.listen(host, port);
         executor.execute(this::acceptLoop);
         System.out.printf("[gateway] persistent mesh transport listening on %s:%d%n", host, port);
     }
@@ -177,6 +178,11 @@ public final class PersistentTransportServer implements AutoCloseable {
             // Bound the initial protocol preamble to avoid idle connections
             // occupying unlimited transport handler threads.
             socket.setSoTimeout(10000);
+            // Reject plaintext and unauthenticated clients before parsing any mesh frame.
+            if (!(socket instanceof javax.net.ssl.SSLSocket ssl)) {
+                throw new IOException("internal mesh port requires TLS 1.3");
+            }
+            ssl.startHandshake();
             PushbackInputStream input = new PushbackInputStream(socket.getInputStream(), 4);
             byte[] signature = input.readNBytes(4);
             if (signature.length != 4) {
@@ -228,10 +234,15 @@ public final class PersistentTransportServer implements AutoCloseable {
                 JsonNode envelope = mapper.readTree(line);
                 String type = envelope.path("type").asText("");
                 String envelopeShard = envelope.path("shardId").asText("");
-                if (!envelopeShard.isBlank()) {
-                    shardId = envelopeShard;
+                if (session != null && !envelopeShard.isBlank()
+                        && !session.shardId.equals(envelopeShard)) {
+                    throw new IOException("attempt to change authenticated shard identity");
+                }
+                if (!"HELLO".equals(type) && session == null) {
+                    throw new IOException("expected authenticated HELLO before all mesh operations");
                 }
                 if ("HELLO".equals(type)) {
+                    if (session != null) throw new IOException("duplicate HELLO on established session");
                     JsonNode body = envelope.path("body");
                     String backend = body.path("backend").asText("unknown");
                     String protocol = body.path("protocol").asText("unknown");
@@ -241,6 +252,7 @@ public final class PersistentTransportServer implements AutoCloseable {
                     if (shardId == null || shardId.isBlank()) {
                         throw new IOException("HELLO missing shardId");
                     }
+                    MeshTls.requireShard(socket, shardId);
                     Session next = new Session(shardId, socket, writer);
                     Session previous = sessions.put(shardId, next);
                     if (previous != null && previous != next) {
@@ -250,8 +262,10 @@ public final class PersistentTransportServer implements AutoCloseable {
                     System.out.printf("[gateway] persistent node connected: shard=%s backend=%s protocol=%s%n", shardId, backend, protocol);
                 } else if ("STATUS".equals(type)) {
                     MeshNodeStatus status = mapper.treeToValue(envelope.path("body"), MeshNodeStatus.class);
+                    if (status == null || !session.shardId.equals(status.shardId())) {
+                        throw new IOException("STATUS shard identity does not match authenticated session");
+                    }
                     registry.update(status);
-                    shardId = status.shardId();
                 } else if ("REPLY".equals(type)) {
                     handleReply(envelope);
                 } else if ("PUSH".equals(type)) {

@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.servermesh</groupId>
         <artifactId>servermesh-v2</artifactId>
-        <version>0.2.6.23</version>
+        <version>0.2.6.24</version>
     </parent>
 
     <artifactId>servermesh-node-paper-adapter</artifactId>

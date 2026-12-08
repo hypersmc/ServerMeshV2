@@ -39,6 +39,8 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.inventory.InventoryCreativeEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -75,6 +77,7 @@ public final class BackendPlayerSessionService implements Listener {
     private final Map<UUID, LoginTicket> admittedByPlayerId = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveBackendPlayer> activeByPlayerId = new ConcurrentHashMap<>();
     private final AtomicLong inventoryRevision = new AtomicLong();
+    private final java.util.Set<Player> pendingInventoryCorrections = ConcurrentHashMap.newKeySet();
     private final PaperPlayerLifecycleCodec lifecycleCodec = new PaperPlayerLifecycleCodec();
     private BukkitTask stateMirrorTask;
 
@@ -436,15 +439,31 @@ public final class BackendPlayerSessionService implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onCreativeInventoryChanged(InventoryCreativeEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)
-                || !activeByPlayerId.containsKey(player.getUniqueId())) return;
-        // The creative client edits its own hotbar immediately. Paper does not
-        // necessarily send a corrective slot packet when it accepts that edit,
-        // so Gateway's Minestom shadow can retain an old block indefinitely.
-        // Resend the real Paper inventory after the creative action completes.
+        if (event.getWhoClicked() instanceof Player player) scheduleInventoryCorrection(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInventoryClicked(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player) scheduleInventoryCorrection(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInventoryDragged(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player) scheduleInventoryCorrection(player);
+    }
+
+    private void scheduleInventoryCorrection(Player player) {
+        // Paper may accept a predicted click without sending a slot or cursor
+        // correction. The public client already predicted it, but Gateway's
+        // inventory shadow did not. Send the settled authoritative menu state
+        // after the event, never mutate the inventory from an event callback.
+        if (!isControllingBackendPlayer(player.getUniqueId())) return;
+        ActiveBackendPlayer active = activeByPlayerId.get(player.getUniqueId());
+        if (active == null || active.player() != player || !pendingInventoryCorrections.add(player)) return;
         Bukkit.getScheduler().runTask(plugin, () -> {
-            ActiveBackendPlayer active = activeByPlayerId.get(player.getUniqueId());
-            if (active != null && active.player() == player && player.isOnline()) {
+            pendingInventoryCorrections.remove(player);
+            if (activeByPlayerId.get(player.getUniqueId()) == active
+                    && player.isOnline() && isControllingBackendPlayer(player.getUniqueId())) {
                 player.updateInventory();
             }
         });
@@ -512,6 +531,7 @@ public final class BackendPlayerSessionService implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onQuit(PlayerQuitEvent event) {
+        pendingInventoryCorrections.remove(event.getPlayer());
         ActiveBackendPlayer active = activeByPlayerId.get(event.getPlayer().getUniqueId());
         if (active == null || active.player() != event.getPlayer()
                 || !activeByPlayerId.remove(event.getPlayer().getUniqueId(), active)) {
@@ -555,6 +575,7 @@ public final class BackendPlayerSessionService implements Listener {
             }
         }
         activeByPlayerId.clear();
+        pendingInventoryCorrections.clear();
         admittedByPlayerId.clear();
         pendingByLoginUsername.clear();
         ticketsBySessionId.clear();

@@ -348,13 +348,13 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             if (packet instanceof ClientClickWindowPacket clickPacket) {
                 if (ownsPaperContainer) {
                     if (clickPacket.windowId() == state.backendContainerId) {
-                        state.client.send(PaperContainerPacketBridge.toBackend(clickPacket));
+                        sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(clickPacket));
                     }
                     return true;
                 }
                 if (inventoryAuthority) {
                     if (clickPacket.windowId() == 0) {
-                        state.client.send(PaperContainerPacketBridge.toBackend(clickPacket));
+                        sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(clickPacket));
                     }
                     return true;
                 }
@@ -377,18 +377,18 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             }
 
             if (inventoryAuthority && packet instanceof ClientCreativeInventoryActionPacket creativePacket) {
-                state.client.send(PaperContainerPacketBridge.toBackend(creativePacket));
+                sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(creativePacket));
                 return true;
             }
 
             if (packet instanceof ClientPlaceRecipePacket recipePacket) {
                 int windowId = Byte.toUnsignedInt(recipePacket.windowId());
                 if (ownsPaperContainer && windowId == state.backendContainerId) {
-                    state.client.send(PaperContainerPacketBridge.toBackend(recipePacket));
+                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(recipePacket));
                     return true;
                 }
                 if (inventoryAuthority && windowId == 0) {
-                    state.client.send(PaperContainerPacketBridge.toBackend(recipePacket));
+                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(recipePacket));
                     return true;
                 }
                 if (ownsPaperContainer || inventoryAuthority) return true;
@@ -418,6 +418,11 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             return true;
         }
         return false;
+    }
+
+    private void sendTrackedInventoryAction(BackendSession state, Packet packet) {
+        state.lastPaperInventoryActionNanos.set(System.nanoTime());
+        state.client.send(packet);
     }
 
     private static boolean isPaperContainerClientPacket(ClientPacket packet) {

@@ -12,6 +12,7 @@ import com.servermesh.gateway.chunk.InterestWindowStreamer;
 import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.config.GatewayConfig;
 import com.servermesh.gateway.config.GatewayConfigMigration;
+import com.servermesh.gateway.config.GatewayConfigLayout;
 import com.servermesh.gateway.security.GatewayPlayerAuthentication;
 import com.servermesh.gateway.entity.EntityStreamManager;
 import com.servermesh.gateway.entity.PortalEntityProjectionManager;
@@ -682,8 +683,9 @@ public final class MeshGatewayServer {
         Path path = Path.of(configPath);
         if (!Files.exists(path)) {
             GatewayConfig defaults = new GatewayConfig();
-            MAPPER.writerWithDefaultPrettyPrinter().writeValue(path.toFile(), defaults);
-            System.out.println("[gateway] wrote default config to " + path.toAbsolutePath());
+            MAPPER.writerWithDefaultPrettyPrinter().writeValue(
+                    path.toFile(), GatewayConfigLayout.organize(MAPPER, MAPPER.valueToTree(defaults)));
+            System.out.println("[gateway] wrote grouped v2 default config to " + path.toAbsolutePath());
             return defaults;
         }
         try {
@@ -698,11 +700,19 @@ public final class MeshGatewayServer {
                 System.err.printf("[gateway] config audit: %d unrecognized settings preserved but ignored: %s%n",
                         audit.unknown().size(), GatewayConfigMigration.compactKeys(audit.unknown()));
             }
+            if (audit.organizedPreviewExists() && !GatewayConfigLayout.isGrouped(MAPPER.readTree(path.toFile()))) {
+                System.out.printf("[gateway] config audit: grouped v2 layout available for review: %s "
+                                + "(live gateway.json untouched)%n", audit.organizedPreview().toAbsolutePath());
+            }
         } catch (Exception e) {
             // A migration preview is best-effort maintenance. Never refuse to
             // start a valid server merely because its config directory is read-only.
             System.err.println("[gateway] config audit skipped (live config unchanged): " + e.getMessage());
         }
-        return MAPPER.readValue(path.toFile(), GatewayConfig.class);
+        // Preserve all flat GatewayConfig fields internally. Grouped JSON v2
+        // is parsed to the same runtime values before Jackson binding.
+        return MAPPER.treeToValue(
+                GatewayConfigLayout.flatten(MAPPER, MAPPER.readTree(path.toFile())),
+                GatewayConfig.class);
     }
 }

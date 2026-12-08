@@ -203,14 +203,17 @@ public final class PaperLiveDeltaService {
         }
     }
 
-    public void publishBlockDelta(int blockX, int y, int blockZ, String materialKey, String reason) {
+    public BlockDelta publishBlockDelta(int blockX, int y, int blockZ, String materialKey, String reason) {
         PaperNodeConfig config = config();
         PersistentNodeStatusClient transport = transportSupplier.get();
-        if (!config.liveBlockDeltasEnabled || transport == null) {
-            return;
-        }
         if (!config.ownsBlockStrict(blockX, blockZ)) {
-            return;
+            return null;
+        }
+        // Capture a versioned state even when push transport is temporarily
+        // down: the RPC reply can still authoritatively reconcile the client.
+        // Never publish anything if the live bridge is disabled.
+        if (!config.liveBlockDeltasEnabled) {
+            return null;
         }
         BlockDelta delta = new BlockDelta(
                 config.shardId,
@@ -223,11 +226,12 @@ public final class PaperLiveDeltaService {
                 reason,
                 System.currentTimeMillis()
         );
-        boolean sent = transport.push(MeshNodeEndpoints.BLOCK_DELTA, delta);
+        boolean sent = transport != null && transport.push(MeshNodeEndpoints.BLOCK_DELTA, delta);
         if (config.liveBlockDeltasDebug) {
             plugin.getLogger().info("live block delta " + (sent ? "sent" : "dropped") + " "
                     + materialKey + " at " + blockX + "," + y + "," + blockZ + " reason=" + reason);
         }
+        return delta;
     }
 
     public static String blockDataKey(org.bukkit.block.Block block) {

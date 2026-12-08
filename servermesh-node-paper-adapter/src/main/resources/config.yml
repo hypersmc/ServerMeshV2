@@ -86,20 +86,21 @@ beaconWorkstationDebug: false
 # Verbose crafter disabled_slots block-data persistence logging. Enable only while debugging crafters.
 crafterBlockDataDebug: false
 
-# Persistent ServerMesh transport. HTTP remains enabled for chunks/mutations/debug;
-# small gameplay/control operations can now use request/reply on this connection.
+# REQUIRED persistent mTLS ServerMesh control, world health, gameplay mutations
+# and query transport. HTTP is not started. Mount PKCS12 identity/trust stores
+# and provide SERVERMESH_TLS_* environment variables to Paper.
 persistentTransport:
   enabled: true
   gatewayHost: 127.0.0.1
   gatewayPort: 25700
   statusIntervalMillis: 500
 
-# Optional native TCP bulk chunk data. Uses a second outbound connection to the
-# SAME gateway private transport allocation (25700); no new port/HTTP endpoint.
-# Gateway must enable chunkSnapshotBinaryTransportEnabled and use the same secret.
+# REQUIRED native binary TCP chunk data over the existing mTLS Gateway listener.
+# Gateway must use the same nativeChunkTransportSharedSecret. This is separate
+# from TLS certificate authentication (defense in depth).
 # Generate a strong random secret: openssl rand -hex 32 (never commit the real value).
 nativeChunkTransport:
-  enabled: false
+  enabled: true
   sharedSecret: ""
 
 # Push real Paper/world-originated block changes to the gateway over persistent transport.

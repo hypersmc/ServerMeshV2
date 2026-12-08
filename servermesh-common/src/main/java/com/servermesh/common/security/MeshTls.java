@@ -85,9 +85,13 @@ public final class MeshTls {
 
     public static SSLSocket connect(String host, int port) throws IOException {
         SSLSocketFactory factory = context().getSocketFactory();
-        SSLSocket socket = (SSLSocket) factory.createSocket();
+        // Keep the exact configured DNS/IP host as the TLS peer name, while
+        // still enforcing a finite underlying TCP connect timeout.
+        Socket underlying = new Socket();
+        underlying.connect(new InetSocketAddress(host, port), 3000);
+        SSLSocket socket = null;
         try {
-            socket.connect(new InetSocketAddress(host, port), 3000);
+            socket = (SSLSocket) factory.createSocket(underlying, host, port, true);
             socket.setSoTimeout(5000);
             socket.setEnabledProtocols(new String[]{"TLSv1.3"});
             SSLParameters params = socket.getSSLParameters();
@@ -97,7 +101,8 @@ public final class MeshTls {
             requireGateway(socket);
             return socket;
         } catch (Exception e) {
-            try { socket.close(); } catch (IOException ignored) {}
+            try { if (socket != null) socket.close(); } catch (IOException ignored) {}
+            try { underlying.close(); } catch (IOException ignored) {}
             throw e instanceof IOException io ? io : new IOException("Gateway mTLS handshake failed", e);
         }
     }

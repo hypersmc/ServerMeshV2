@@ -15,6 +15,11 @@ while keeping the exact same effective Java settings.
 | \`gateway.json.organized.json\` next to live config | Owner-only proposal that preserves your existing explicit fields and values, including private routes and secrets, if your config is still flat and has no unknown settings. |
 | \`gateway.json.migrated.json\` next to live config | Older owner-only defaults audit, retained for compatibility with the earlier migration workflow. |
 
+For a brand-new Gateway directory, ServerMesh also generates a compact
+grouped starter with required connection and world settings. It does **not**
+automatically create or guess your shard routes or generate TLS certificates;
+configure those before admitting players.
+
 **This is strict JSON, not JSONC.** Don't insert \`//\` or \`#\` comments.
 Named sections and logical field names replace inline comments.
 

@@ -90,6 +90,40 @@ class NativeChunkTcpTransportTest {
         }
     }
 
+    @Test
+    void automaticPerShardKeyWorksWithoutGlobalNativeSecret() throws Exception {
+        String westPairingToken = "0123456789abcdef".repeat(4);
+        try (ServerSocket listener = new ServerSocket(0)) {
+            CompletableFuture<Void> handled = CompletableFuture.runAsync(() -> {
+                try (Socket conn = listener.accept()) {
+                    conn.setSoTimeout(3000);
+                    DataInputStream in = new DataInputStream(conn.getInputStream());
+                    DataOutputStream out = new DataOutputStream(conn.getOutputStream());
+                    assertEquals(NativeChunkDataProtocol.MAGIC, in.readInt());
+                    String shard = NativeChunkDataProtocol.serverHandshake(in, out,
+                            id -> "west".equals(id) ? westPairingToken : null);
+                    assertEquals("west", shard);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            try (Socket client = new Socket("127.0.0.1", listener.getLocalPort())) {
+                client.setSoTimeout(3000);
+                NativeChunkDataProtocol.clientHandshake(
+                        new DataInputStream(client.getInputStream()),
+                        new DataOutputStream(client.getOutputStream()),
+                        "west", westPairingToken);
+            }
+            handled.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void manualNativeClientCannotUseEmptySharedSecret() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new NativeChunkDataServer("", java.util.Set.of("west"), MAPPER, false));
+    }
+
     private static ChunkSnapshot sample() {
         return new ChunkSnapshot("west", "minecraft:overworld", -2, 3,
                 List.of(), List.of(new ChunkBlock(-31, 65, 50, "minecraft:grass_block[snowy=false]")),

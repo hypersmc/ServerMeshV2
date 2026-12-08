@@ -52,6 +52,10 @@ class DoorDeltaReconcilerTest {
         var invalidSequence = state("west", 0, 2, 64, 3, "lower", "true");
         assertTrue(DoorDeltaReconciler.validate("west", "minecraft:overworld",
                 2, 64, 3, List.of(upper, invalidSequence)).isEmpty());
+        var noOpenState = new BlockDelta("west", "minecraft:overworld", 124, 2, 64, 3,
+                "minecraft:oak_door[facing=north,half=lower]", "test", 1L);
+        assertTrue(DoorDeltaReconciler.validate("west", "minecraft:overworld",
+                2, 64, 3, List.of(upper, noOpenState)).isEmpty());
         var trapdoor = new BlockDelta("west", "minecraft:overworld", 124, 2, 64, 3,
                 "minecraft:oak_trapdoor[facing=north,half=bottom,open=true]",
                 "test", 1L);

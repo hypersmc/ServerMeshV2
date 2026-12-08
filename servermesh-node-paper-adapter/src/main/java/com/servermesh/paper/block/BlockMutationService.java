@@ -12,6 +12,8 @@ import com.servermesh.paper.item.PaperItemStackCodec;
 import org.bukkit.Axis;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.GameRule;
+import org.bukkit.block.ShulkerBox;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.BlockFace;
@@ -42,6 +44,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 
 /**
@@ -63,6 +66,7 @@ public final class BlockMutationService {
     private final PositionReasonCallback nearbyItemDeltaScheduler;
     private final BlockReasonCallback blockEntityDeltaScheduler;
     private final LongSupplier blockEntityDeltaSequence;
+    private Predicate<UUID> controllingBackendPlayer = ignored -> false;
     private final Map<String, Long> recentBlockInteractions = new ConcurrentHashMap<>();
     private final Map<InteractionIdentity, Long> recentLocalInteractions = new ConcurrentHashMap<>();
     private record InteractionIdentity(UUID player, long sequence, int x, int y, int z) {}
@@ -116,6 +120,10 @@ public final class BlockMutationService {
 
     private PaperNodeConfig config() { return configSupplier.get(); }
     private World world() { return worldSupplier.get(); }
+
+    public void setControllingBackendPlayer(Predicate<UUID> resolver) {
+        controllingBackendPlayer = java.util.Objects.requireNonNull(resolver);
+    }
 
     public BlockMutationResponse mutate(BlockMutationRequest request) {
         BlockMutationResponse result = mutateInternal(request);
@@ -247,32 +255,7 @@ public final class BlockMutationService {
             return BlockMutationResponse.fail("Paper placement target is not replaceable");
         }
         if (BlockMutationRequest.BREAK.equals(request.action())) {
-            org.bukkit.block.Block paired = pairedBreakBlock(block);
-            if (!block.getType().isAir()) {
-                if (request.dropItems()) {
-                    boolean broken = block.breakNaturally();
-                    if (!broken && !block.getType().isAir()) {
-                        block.setType(Material.AIR, true);
-                    }
-                } else {
-                    block.setType(Material.AIR, true);
-                }
-            }
-            chunkDirtyMarker.mark(chunkX, chunkZ);
-            List<BlockDelta> states = publishStates("mesh-mutation-break", block, paired);
-            blockEntityRevisionRemover.remove(request.blockX(), request.y(), request.blockZ());
-            blockEntityDeltaPublisher.publish(BlockEntityDelta.remove(
-                    config().shardId,
-                    config().dimension,
-                    blockEntityDeltaSequence.getAsLong(),
-                    request.blockX(),
-                    request.y(),
-                    request.blockZ(),
-                    "mesh-mutation-break"));
-            physicsResyncScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-break-physics-resync");
-            nearbyItemDeltaScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-break-drops");
-            return BlockMutationResponse.ok("Paper block break accepted by " + config().shardId,
-                    mutationSnapshot(request, chunkX, chunkZ), states);
+            return breakBlock(request, world, block, chunkX, chunkZ);
         }
 
         if (BlockMutationRequest.PLACE.equals(request.action()) && isDoorMaterial(material)) {
@@ -542,6 +525,113 @@ public final class BlockMutationService {
         return states;
     }
 
+    private BlockMutationResponse breakBlock(BlockMutationRequest request, World world,
+                                             org.bukkit.block.Block block, int chunkX, int chunkZ) {
+        Material original = block.getType();
+        if (original.isAir()) return BlockMutationResponse.fail("block already broken");
+        if (block.getBlockData() instanceof Bed bed) {
+            BlockFace face = bed.getPart() == Bed.Part.FOOT ? bed.getFacing() : bed.getFacing().getOppositeFace();
+            if (!config().ownsBlockStrict(block.getX() + face.getModX(), block.getZ() + face.getModZ())) {
+                return BlockMutationResponse.fail("bed would cross shard authority boundary");
+            }
+        }
+        org.bukkit.block.Block paired = pairedBreakBlock(block);
+
+        if (request.paperInventoryAuthority()) {
+            // Only the controlling, local CraftPlayer may run the native break path.
+            // A standby must never consume tools or decide loot on another shard.
+            org.bukkit.entity.Player player = Bukkit.getPlayer(request.playerId());
+            if (!controllingBackendPlayer.test(request.playerId()) || player == null
+                    || !player.isOnline() || player.getWorld() != world) {
+                return BlockMutationResponse.fail("active Paper player unavailable for native break");
+            }
+            org.bukkit.GameMode mode = player.getGameMode();
+            if (!BlockBreakRules.nativeModeMatches(mode, request.dropItems())) {
+                return BlockMutationResponse.fail("Paper game mode disagrees with break request");
+            }
+            // Native player destruction invokes the actual block's playerWillDestroy /
+            // playerDestroy hooks and loot rules (including paired blocks, containers,
+            // tool enchantments, durability and cancellable BlockBreakEvent).
+            if (!player.breakBlock(block)) {
+                return BlockMutationResponse.fail("native Paper block break rejected");
+            }
+        } else if (paired != null) {
+            // Legacy/remote requests have no local inventory authority. Resolve loot
+            // once from the canonical half BEFORE either half can disappear via physics.
+            org.bukkit.block.Block loot = lootHalf(block, paired);
+            org.bukkit.block.Block secondary = loot == block ? paired : block;
+            boolean removed = BlockBreakRules.removePair(request.dropItems() && tileDrops(world),
+                    () -> new ArrayList<>(loot.getDrops()),
+                    () -> removeStructureHalf(secondary, false),
+                    () -> secondary.getType() != original,
+                    () -> removeStructureHalf(loot, true),
+                    () -> loot.getType() != original && secondary.getType() != original,
+                    drop -> {
+                        if (drop != null && !drop.getType().isAir() && drop.getAmount() > 0) {
+                            world.dropItemNaturally(loot.getLocation().add(.5, .5, .5), drop);
+                        }
+                    });
+            if (!removed) return BlockMutationResponse.fail("paired block removal incomplete");
+        } else if (request.dropItems()) {
+            boolean broken = block.breakNaturally();
+            if (!broken && !block.getType().isAir()) block.setType(Material.AIR, true);
+        } else {
+            // Ordinary containers release their contents via Paper block removal.
+            // A filled shulker is the exception: keep its inventory inside the item.
+            List<ItemStack> packed = tileDrops(world) && block.getState() instanceof ShulkerBox box
+                    && hasContents(box.getInventory().getContents()) ? new ArrayList<>(block.getDrops()) : List.of();
+            block.setType(Material.AIR, true);
+            if (block.getType() == original) return BlockMutationResponse.fail("creative block removal failed");
+            for (ItemStack drop : packed) {
+                if (drop != null && !drop.getType().isAir() && drop.getAmount() > 0) {
+                    world.dropItemNaturally(block.getLocation().add(.5, .5, .5), drop);
+                }
+            }
+        }
+        List<BlockDelta> states = publishStates("mesh-mutation-break", block, paired);
+        finishBreakCoordinate(block, original);
+        if (paired != null) finishBreakCoordinate(paired, original);
+        return BlockMutationResponse.ok("Paper block break accepted by " + config().shardId,
+                mutationSnapshot(request, chunkX, chunkZ), states);
+    }
+
+    private static boolean tileDrops(World world) {
+        return Boolean.TRUE.equals(world.getGameRuleValue(GameRule.DO_TILE_DROPS));
+    }
+
+    private static boolean hasContents(ItemStack[] contents) {
+        for (ItemStack item : contents) {
+            if (item != null && !item.getType().isAir() && item.getAmount() > 0) return true;
+        }
+        return false;
+    }
+
+    private static org.bukkit.block.Block lootHalf(org.bukkit.block.Block clicked, org.bukkit.block.Block paired) {
+        BlockData data = clicked.getBlockData();
+        if (data instanceof Bed bed) return BlockBreakRules.clickedLootHalf(bed.getPart()) ? clicked : paired;
+        if (data instanceof Bisected bisected) return BlockBreakRules.clickedLootHalf(bisected.getHalf()) ? clicked : paired;
+        return clicked;
+    }
+
+    private static void removeStructureHalf(org.bukkit.block.Block block, boolean physics) {
+        BlockData data = block.getBlockData();
+        boolean water = (data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged())
+                || block.getType() == Material.TALL_SEAGRASS;
+        block.setType(water ? Material.WATER : Material.AIR, physics);
+    }
+
+    private void finishBreakCoordinate(org.bukkit.block.Block block, Material original) {
+        int x = block.getX(), y = block.getY(), z = block.getZ();
+        if (block.getType() != original) {
+            blockEntityRevisionRemover.remove(x, y, z);
+            blockEntityDeltaPublisher.publish(BlockEntityDelta.remove(config().shardId, config().dimension,
+                    blockEntityDeltaSequence.getAsLong(), x, y, z, "mesh-mutation-break"));
+            if (!block.getType().isAir()) blockEntityDeltaScheduler.schedule(block, "mesh-break-replacement");
+        }
+        physicsResyncScheduler.schedule(x, y, z, "mesh-mutation-break-physics-resync");
+        nearbyItemDeltaScheduler.schedule(x, y, z, "mesh-mutation-break-drops");
+    }
+
     /** Capture a multi-block structure's other coordinate before breaking it. */
     private org.bukkit.block.Block pairedBreakBlock(org.bukkit.block.Block block) {
         BlockData data = block.getBlockData();
@@ -552,7 +642,8 @@ public final class BlockMutationService {
             if (!(other.getBlockData() instanceof Bed otherBed)
                     || otherBed.getPart() == bed.getPart() || otherBed.getFacing() != bed.getFacing()) return null;
         } else if (data instanceof Bisected bisected
-                && (data instanceof Door || isTwoBlockBisectedPlacement(block.getType(), data))) {
+                && (data instanceof Door || isTwoBlockBisectedPlacement(block.getType(), data)
+                    || block.getType() == Material.SMALL_DRIPLEAF || block.getType() == Material.TALL_SEAGRASS)) {
             int dy = bisected.getHalf() == Bisected.Half.TOP ? -1 : 1;
             if (block.getY() + dy < block.getWorld().getMinHeight()
                     || block.getY() + dy >= block.getWorld().getMaxHeight()) return null;

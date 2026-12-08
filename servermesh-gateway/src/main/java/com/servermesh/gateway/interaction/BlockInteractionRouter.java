@@ -3808,14 +3808,15 @@ public final class BlockInteractionRouter implements AutoCloseable {
 
         UUID playerId = player.getUuid();
         long seq = sequence.incrementAndGet();
-        boolean authoritativePaperPlacement = BlockMutationRequest.PLACE.equals(action)
-                && placementHand != null && !throughPortal
+        boolean authoritativePaperInventory = !throughPortal
+                && ((BlockMutationRequest.PLACE.equals(action) && placementHand != null)
+                    || BlockMutationRequest.BREAK.equals(action))
                 && owner.shardId().equals(paperInventoryShard.apply(playerId));
         BlockMutationRequest request = new BlockMutationRequest(playerId, seq, action, dimension,
                 blockX, y, blockZ, block, blockFace, playerYaw, cursorX, cursorY, cursorZ,
                 insideBlock, dropItems, throughPortal,
                 placementHand == PlayerHand.OFF ? "OFF_HAND" : "MAIN_HAND",
-                authoritativePaperPlacement);
+                authoritativePaperInventory);
 
         ItemStack breakTool = BlockMutationRequest.BREAK.equals(action)
                 ? player.getEquipment(EquipmentSlot.MAIN_HAND) : null;
@@ -3863,7 +3864,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
                     if (!request.paperInventoryAuthority()) {
                         consumePlacedItemIfNeeded(player, placementHand, block);
                     } // Paper decrements the actual CraftPlayer inventory and relays its slot correction.
-                } else if (BlockMutationRequest.BREAK.equals(action)) {
+                } else if (BlockMutationRequest.BREAK.equals(action) && !request.paperInventoryAuthority()) {
                     GatewayToolDurability.damageAfterSuccessfulBreak(player, breakTool);
                 }
                 if (throughPortal && config.portalThroughBlockInteractionRefreshAfterMutation && portalPreviewManager != null) {

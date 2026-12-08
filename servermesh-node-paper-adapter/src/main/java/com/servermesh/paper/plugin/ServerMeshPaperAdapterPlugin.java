@@ -192,6 +192,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 entities::scheduleNearbyItemEntityDeltas,
                 liveDeltas::scheduleLiveBlockEntityDelta,
                 liveDeltas::nextBlockEntityDeltaSequence);
+        blockMutations.setControllingBackendPlayer(backendPlayers::isControllingBackendPlayer);
         portals = new PaperPortalService(
                 this,
                 () -> config,

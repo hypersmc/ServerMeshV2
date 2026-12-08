@@ -24,13 +24,13 @@ public record BlockMutationRequest(
         float cursorZ,
         /** True when the client reported that the hit happened from inside a block. */
         boolean insideBlock,
-        /** Whether the authoritative shard should let the broken block create normal drops. */
+        /** Whether the authoritative shard should let the broken block create normal drops (non-creative). */
         boolean dropItems,
         /** Only special through-portal preview operations need a full snapshot reply. */
         boolean includeSnapshot,
         /** MAIN_HAND / OFF_HAND for Paper-owned authoritative placement. */
         String placementHand,
-        /** Paper must validate + decrement its REAL CraftPlayer inventory, not Gateway shadow. */
+        /** Paper owns the real CraftPlayer inventory: validate/consume placement, or use native player break. */
         boolean paperInventoryAuthority
 ) {
     public static final String BREAK = "BREAK";

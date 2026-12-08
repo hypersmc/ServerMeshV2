@@ -25,6 +25,19 @@ class BlockMutationRequestInventoryAuthorityTest {
     }
 
     @Test
+    void nativeBreakCarriesPaperInventoryAuthorityWithoutChangingWireShape() throws Exception {
+        BlockMutationRequest request = new BlockMutationRequest(
+                UUID.randomUUID(), 19L, BlockMutationRequest.BREAK,
+                "minecraft:overworld", 16, 64, 32, "minecraft:air",
+                null, 90f, .5f, .5f, .5f, false, false, false, "MAIN_HAND", true);
+        ObjectMapper mapper = new ObjectMapper();
+        BlockMutationRequest decoded = mapper.readValue(mapper.writeValueAsBytes(request), BlockMutationRequest.class);
+        assertEquals(request, decoded);
+        assertTrue(decoded.paperInventoryAuthority());
+        assertFalse(decoded.dropItems(), "creative native breaks must not drop ordinary block loot");
+    }
+
+    @Test
     void legacyMutationsDoNotClaimPaperInventoryAuthority() {
         BlockMutationRequest oldRequest = new BlockMutationRequest(
                 UUID.randomUUID(), 11L, BlockMutationRequest.PLACE,

@@ -582,6 +582,12 @@ public final class BackendPlayerSessionService implements Listener {
         return activeCount() - standbyCount();
     }
 
+    public boolean isControllingBackendPlayer(UUID playerId) {
+        ActiveBackendPlayer active = playerId == null ? null : activeByPlayerId.get(playerId);
+        return active != null && !active.standby().get() && active.player().isOnline()
+                && Bukkit.getPlayer(playerId) == active.player() && authority.hasAuthority(playerId);
+    }
+
     public boolean isBackendPlayer(UUID playerId) {
         return playerId != null && activeByPlayerId.containsKey(playerId);
     }

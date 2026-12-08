@@ -78,6 +78,37 @@ public final class GatewayConfigLayout {
         return flat;
     }
 
+    /**
+     * Fresh installs receive a concise, safe starter rather than a 289-option
+     * full dump. Omitted values are exactly the runtime Java defaults.
+     */
+    public static ObjectNode starter(ObjectMapper mapper, GatewayConfig defaults) throws IOException {
+        Set<String> visible = Set.of(
+                "listenHost", "listenPort", "playerAuthenticationMode", "defaultGameMode",
+                "spawnX", "spawnY", "spawnZ", "spawnDimension",
+                "worldProfile", "defaultDimension",
+                "shards", "handoffHysteresisBlocks", "handoffCooldownMillis",
+                "nodeTransport", "persistentTransportEnabled", "persistentTransportHost",
+                "persistentTransportPort", "persistentTransportRequestReplyEnabled",
+                "persistentTransportHeartbeatTimeoutMillis", "chunkSnapshotBinaryTransportEnabled",
+                "nativeChunkTransportSharedSecret", "nativeChunkTransportTimeoutMillis",
+                "backendPlayerSessionsEnabled", "backendPlayerSessionShardIds",
+                "streamRadiusChunks", "prewarmRadiusChunks",
+                "shardHealthIntervalMillis", "shardHealthFailureThreshold",
+                "portalTransferEnabled", "netherPortalTransferEnabled", "endPortalTransferEnabled",
+                "portalPreviewEnabled", "portalThroughEntityProjectionEnabled",
+                "portalThroughPlayerProjectionEnabled", "playerLocationPersistenceEnabled",
+                "playerLocationPersistenceFile", "entityStreamIntervalMillis",
+                "playerAttackDamage");
+        ObjectNode full = mapper.valueToTree(defaults);
+        ObjectNode minimal = mapper.createObjectNode();
+        for (String key : visible) {
+            if (!full.has(key)) throw new IOException("missing starter GatewayConfig setting " + key);
+            minimal.set(key, full.get(key).deepCopy());
+        }
+        return organize(mapper, minimal);
+    }
+
     /** Organize existing explicitly configured fields, without adding defaults. */
     public static ObjectNode organize(ObjectMapper mapper, JsonNode legacy) throws IOException {
         if (!(legacy instanceof ObjectNode root)) {

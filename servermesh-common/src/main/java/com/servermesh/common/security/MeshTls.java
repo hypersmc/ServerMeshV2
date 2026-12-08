@@ -88,7 +88,12 @@ public final class MeshTls {
         // Keep the exact configured DNS/IP host as the TLS peer name, while
         // still enforcing a finite underlying TCP connect timeout.
         Socket underlying = new Socket();
-        underlying.connect(new InetSocketAddress(host, port), 3000);
+        try {
+            underlying.connect(new InetSocketAddress(host, port), 3000);
+        } catch (IOException e) {
+            try { underlying.close(); } catch (IOException ignored) {}
+            throw e;
+        }
         SSLSocket socket = null;
         try {
             socket = (SSLSocket) factory.createSocket(underlying, host, port, true);

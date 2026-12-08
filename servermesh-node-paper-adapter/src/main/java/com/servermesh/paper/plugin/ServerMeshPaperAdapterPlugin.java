@@ -6,6 +6,7 @@ import com.servermesh.common.blockentity.BlockEntitySnapshot;
 import com.servermesh.common.world.ChunkKey;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.nodeapi.transport.PersistentNodeStatusClient;
+import com.servermesh.common.security.MeshTls;
 import com.servermesh.paper.backend.BackendPlayerSessionService;
 import com.servermesh.paper.block.BlockMutationService;
 import com.servermesh.paper.blockdata.PaperBlockDataCommandDispatcher;
@@ -78,6 +79,21 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         saveDefaultConfig();
         PaperConfigMigration.audit(this);
         reloadLocalConfig();
+        if (!config.persistentTransportEnabled
+                || !getConfig().getBoolean("nativeChunkTransport.enabled", false)) {
+            getLogger().severe("0.2.6.13 requires persistentTransport.enabled=true "
+                    + "and nativeChunkTransport.enabled=true; all HTTP mesh endpoints are disabled.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
+        try {
+            MeshTls.context();
+        } catch (Exception e) {
+            getLogger().severe("ServerMesh mTLS is required; configure PKCS12 identity/trust stores: "
+                    + e.getMessage());
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
         players = new PaperPlayerAuthorityService(
                 () -> config,
                 touch -> touchSimulationChunkAt(touch.x(), touch.z(), touch.reason()));
@@ -195,14 +211,8 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         // an immutable copy instead of making off-thread Bukkit API calls.
         nodeActions.refreshWorldIdentity();
         Bukkit.getScheduler().runTaskTimer(this, nodeActions::refreshWorldIdentity, 20L, 20L);
-        try {
-            startHttpApi();
-        } catch (Exception e) {
-            getLogger().severe("Failed to start ServerMesh Paper adapter HTTP API: " + e.getMessage());
-            e.printStackTrace();
-            Bukkit.getPluginManager().disablePlugin(this);
-            return;
-        }
+        // No Paper HTTP API is bound in TCP-only mode. All node calls use
+        // the outbound mutually authenticated persistent and chunk sockets.
         startPersistentTransport();
         try {
             startNativeChunkTransport();
@@ -227,7 +237,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         entities.startLiveEntityDeltaStream();
         getLogger().info("ServerMesh Paper adapter ready: version=" + getDescription().getVersion()
                 + " shard=" + config.shardId
-                + " endpoint=http://" + config.host + ":" + config.controlPort
+                + " transport=mtls://" + config.gatewayTransportHost + ":" + config.gatewayTransportPort
                 + " world=" + config.worldName + " bounds=" + config.bounds
                 + " snapshotY=" + config.snapshotRangeDescription(world())
                 + " chunkCache=" + (config.chunkSnapshotCacheEnabled ? "enabled" : "disabled")
@@ -282,7 +292,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
             return handleTestPortalCommand(sender, args);
         }
         sender.sendMessage("ServerMesh Paper Adapter");
-        sender.sendMessage("shard=" + config.shardId + " endpoint=http://" + config.host + ":" + config.controlPort);
+        sender.sendMessage("shard=" + config.shardId + " transport=mtls://" + config.gatewayTransportHost + ":" + config.gatewayTransportPort);
         sender.sendMessage("authorityPlayers=" + players.authorityCount() + " shadows=" + players.shadowCount() + " prepared=" + players.preparedCount());
         sender.sendMessage("realBackendPlayers=" + backendPlayers.activeCount() + " pendingTickets=" + backendPlayers.pendingTicketCount()
                 + " admitted=" + backendPlayers.admittedCount() + " onlineModeCompatible=" + (!Bukkit.getOnlineMode()));

@@ -230,6 +230,10 @@ public final class PersistentTransportServer implements AutoCloseable {
                 try (socket) {
                     // One authenticated request and response; bound all socket reads.
                     socket.setSoTimeout(5000);
+                    GatewayMeshSecurity security = autoSecurity;
+                    if (security != null) {
+                        security.requireAuthorized(socket, MeshTls.shardId(socket));
+                    }
                     bootstrap.serve(socket);
                 }
                 return;

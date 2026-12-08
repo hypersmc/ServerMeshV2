@@ -68,6 +68,7 @@
   },
   "transport": {
     "nodeTransport": "tcp-only",
+    "autoMeshCertificates": true,
     "chunkSnapshotBinaryTransportEnabled": true,
     "nativeChunkTransportSharedSecret": "",
     "nativeChunkTransportTimeoutMillis": 8000,

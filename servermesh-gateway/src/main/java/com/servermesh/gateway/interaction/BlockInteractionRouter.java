@@ -3776,7 +3776,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
 
         UUID playerId = player.getUuid();
         long seq = sequence.incrementAndGet();
-        BlockMutationRequest request = new BlockMutationRequest(playerId, seq, action, dimension, blockX, y, blockZ, block, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems);
+        BlockMutationRequest request = new BlockMutationRequest(playerId, seq, action, dimension, blockX, y, blockZ, block, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems, throughPortal);
 
         Block before = localRefreshPosition == null
                 ? Block.AIR

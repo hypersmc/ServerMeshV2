@@ -372,6 +372,15 @@ public final class PaperLiveBlockBridge {
             int propertyStart = delta.block().indexOf('[');
             String key = propertyStart < 0 ? delta.block() : delta.block().substring(0, propertyStart);
             if (!block.key().asString().equals(key)) return false;
+            // Do not ACK a material-only fallback when the reply contains
+            // explicit facing/hinge/half/etc. properties that failed to decode.
+            if (propertyStart >= 0) {
+                if (!delta.block().endsWith("]")) return false;
+                for (String property : delta.block().substring(propertyStart + 1, delta.block().length() - 1).split(",")) {
+                    String[] pair = property.split("=", 2);
+                    if (pair.length != 2 || !pair[1].equals(block.getProperty(pair[0]))) return false;
+                }
+            }
             states.add(new AppliedBlock(delta, block));
         }
         MeshNodeClient client = shardClient;

@@ -233,7 +233,7 @@ public final class PaperLiveDeltaService {
     }
 
     public static String blockDataKey(org.bukkit.block.Block block) {
-        return block.getBlockData().getAsString(true);
+        return block.getBlockData().getAsString(false);
     }
 
     private void markChunkDirty(int chunkX, int chunkZ) {

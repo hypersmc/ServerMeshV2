@@ -477,12 +477,8 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 return;
             }
             BlockVec canonicalInteractPosition = canonicalInteractPosition(clickedPosition, clickedBlock);
-            if (isDuplicateBlockInteraction(player, canonicalInteractPosition)) {
-                // The same physical click may be represented by INTERACT/INTERACT_AT-style packets,
-                // a top-half and lower-half door click, or a delayed off-hand packet. Only route one
-                // semantic interaction to the owning shard.
-                return;
-            }
+            // The raw use-on packet already has a unique, registered prediction
+            // sequence. Do not discard distinct main-hand clicks by wall-clock time.
             routeMutation(
                     player,
                     BlockMutationRequest.INTERACT,

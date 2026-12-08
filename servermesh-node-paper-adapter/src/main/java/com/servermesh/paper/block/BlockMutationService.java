@@ -64,6 +64,8 @@ public final class BlockMutationService {
     private final BlockReasonCallback blockEntityDeltaScheduler;
     private final LongSupplier blockEntityDeltaSequence;
     private final Map<String, Long> recentBlockInteractions = new ConcurrentHashMap<>();
+    private final Map<InteractionIdentity, Long> recentLocalInteractions = new ConcurrentHashMap<>();
+    private record InteractionIdentity(UUID player, long sequence, int x, int y, int z) {}
 
     public BlockMutationService(JavaPlugin plugin,
                                 Supplier<PaperNodeConfig> configSupplier,
@@ -406,9 +408,14 @@ public final class BlockMutationService {
                 return clickedFace;
             }
         }
-        // For player-facing blocks, use the direction toward the player rather than the direction
-        // the player is looking. This matches the common vanilla feel for furnaces, chests, signs,
-        // stairs, trapdoors, etc. and avoids every default-state placement facing north.
+        // Stairs and fence gates face along the player's view; wall-mounted
+        // trapdoors and switches use the clicked support face instead.
+        if (name.endsWith("_STAIRS") || name.endsWith("_FENCE_GATE")) return horizontal;
+        if (name.endsWith("_TRAPDOOR") || name.endsWith("_BUTTON") || name.equals("LEVER")) {
+            if (clickedFace != BlockFace.UP && clickedFace != BlockFace.DOWN) return clickedFace;
+            if (!name.endsWith("_TRAPDOOR")) return horizontal;
+        }
+        // Common player-facing containers/furnaces face back toward the player.
         return horizontal.getOppositeFace();
     }
 
@@ -579,6 +586,9 @@ public final class BlockMutationService {
         }
 
         BlockFace facing = horizontalFaceFromYaw(request.playerYaw());
+        Door.Hinge hinge = doorPlacementHinge(lowerBlock, facing, request);
+        boolean powered = lowerBlock.isBlockPowered() || lowerBlock.isBlockIndirectlyPowered()
+                || upperBlock.isBlockPowered() || upperBlock.isBlockIndirectlyPowered();
         lowerBlock.setType(material, false);
         upperBlock.setType(material, false);
 
@@ -587,13 +597,14 @@ public final class BlockMutationService {
         if (lowerData instanceof Door lowerDoor && upperData instanceof Door upperDoor) {
             lowerDoor.setHalf(Bisected.Half.BOTTOM);
             lowerDoor.setFacing(facing);
-            lowerDoor.setOpen(false);
-            lowerDoor.setPowered(false);
+            lowerDoor.setHinge(hinge);
+            lowerDoor.setOpen(powered);
+            lowerDoor.setPowered(powered);
             upperDoor.setHalf(Bisected.Half.TOP);
             upperDoor.setFacing(facing);
-            upperDoor.setOpen(false);
-            upperDoor.setPowered(false);
-            upperDoor.setHinge(lowerDoor.getHinge());
+            upperDoor.setOpen(powered);
+            upperDoor.setPowered(powered);
+            upperDoor.setHinge(hinge);
             // Apply both halves without physics. Applying physics while one half is mid-update can
             // briefly invalidate the door and the gateway may receive a stale AIR delta for the
             // lower half, especially for non-north facings.
@@ -613,6 +624,26 @@ public final class BlockMutationService {
         // predicted lower-state from the gateway client.
         return BlockMutationResponse.ok("Paper door placement accepted by " + config().shardId,
                 mutationSnapshot(request, chunkX, chunkZ), publishStates("mesh-door-place", upperBlock, lowerBlock));
+    }
+
+    private Door.Hinge doorPlacementHinge(org.bukkit.block.Block lower, BlockFace facing, BlockMutationRequest request) {
+        BlockFace left = switch (facing) {
+            case NORTH -> BlockFace.WEST;
+            case EAST -> BlockFace.NORTH;
+            case SOUTH -> BlockFace.EAST;
+            case WEST -> BlockFace.SOUTH;
+            default -> BlockFace.WEST;
+        };
+        org.bukkit.block.Block leftLower = lower.getRelative(left);
+        org.bukkit.block.Block rightLower = lower.getRelative(left.getOppositeFace());
+        boolean leftDoor = leftLower.getBlockData() instanceof Door door && door.getHalf() == Bisected.Half.BOTTOM;
+        boolean rightDoor = rightLower.getBlockData() instanceof Door door && door.getHalf() == Bisected.Half.BOTTOM;
+        int leftSolid = (leftLower.getType().isOccluding() ? 1 : 0)
+                + (leftLower.getRelative(BlockFace.UP).getType().isOccluding() ? 1 : 0);
+        int rightSolid = (rightLower.getType().isOccluding() ? 1 : 0)
+                + (rightLower.getRelative(BlockFace.UP).getType().isOccluding() ? 1 : 0);
+        return PlacementHinge.right(facing.getModX(), facing.getModZ(), leftSolid, rightSolid,
+                leftDoor, rightDoor, request.cursorX(), request.cursorZ()) ? Door.Hinge.RIGHT : Door.Hinge.LEFT;
     }
 
     private static boolean isDoorMaterial(Material material) {
@@ -637,7 +668,7 @@ public final class BlockMutationService {
         BlockData data = block.getBlockData();
 
         org.bukkit.block.Block canonicalBlock = canonicalInteractionBlock(block, data);
-        if (isDuplicateBlockInteraction(request.playerId(), request.action(), canonicalBlock)) {
+        if (isDuplicateBlockInteraction(request, canonicalBlock)) {
             org.bukkit.block.Block paired = canonicalBlock.getBlockData() instanceof Door
                     ? pairedBreakBlock(canonicalBlock) : null;
             return BlockMutationResponse.ok("duplicate block interaction suppressed by " + config().shardId,
@@ -664,6 +695,11 @@ public final class BlockMutationService {
             handled = true;
         } else if (data instanceof Powerable powerable) {
             boolean button = block.getType().name().endsWith("_BUTTON");
+            if (button && powerable.isPowered()) {
+                // Vanilla ignores additional presses until the current button releases.
+                return BlockMutationResponse.ok("Paper button already powered", mutationSnapshot(request, chunkX, chunkZ),
+                        publishStates("mesh-button-already-powered", block));
+            }
             powerable.setPowered(!powerable.isPowered());
             block.setBlockData(powerable, false);
             handled = true;
@@ -683,7 +719,7 @@ public final class BlockMutationService {
                     } catch (Exception e) {
                         plugin.getLogger().warning("button release failed at " + request.blockX() + "," + request.y() + "," + request.blockZ() + ": " + e.getMessage());
                     }
-                }, 20L);
+                }, block.getType().name().equals("STONE_BUTTON") || block.getType().name().equals("POLISHED_BLACKSTONE_BUTTON") ? 20L : 30L);
             }
         }
 
@@ -760,9 +796,18 @@ public final class BlockMutationService {
                 mutationSnapshot(request, chunkX, chunkZ), states);
     }
 
-    private boolean isDuplicateBlockInteraction(UUID playerId, String action, org.bukkit.block.Block block) {
+    private boolean isDuplicateBlockInteraction(BlockMutationRequest request, org.bukkit.block.Block block) {
         long now = System.currentTimeMillis();
-        String key = playerId + ":" + action + ":" + block.getWorld().getUID() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
+        if (!request.includeSnapshot()) {
+            // Local Gateway packets are sequence-tracked and main-hand filtered.
+            // Suppress only an actual replay of the same mesh request, not a new click.
+            recentLocalInteractions.entrySet().removeIf(entry -> now - entry.getValue() > 5_000L);
+            InteractionIdentity identity = new InteractionIdentity(request.playerId(), request.sequence(),
+                    block.getX(), block.getY(), block.getZ());
+            return recentLocalInteractions.putIfAbsent(identity, now) != null;
+        }
+        // Preserve the legacy portal interaction policy until portal prediction is reconciled.
+        String key = request.playerId() + ":" + request.action() + ":" + block.getWorld().getUID() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
         Long previous = recentBlockInteractions.put(key, now);
         recentBlockInteractions.entrySet().removeIf(entry -> now - entry.getValue() > BLOCK_INTERACTION_DEDUP_MILLIS * 4L);
         return previous != null && now - previous <= BLOCK_INTERACTION_DEDUP_MILLIS;
@@ -784,7 +829,7 @@ public final class BlockMutationService {
     }
 
     private static String blockDataKey(org.bukkit.block.Block block) {
-        return block.getBlockData().getAsString(true);
+        return block.getBlockData().getAsString(false);
     }
 
 

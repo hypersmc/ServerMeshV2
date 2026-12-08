@@ -684,7 +684,7 @@ public final class MeshGatewayServer {
         if (!Files.exists(path)) {
             GatewayConfig defaults = new GatewayConfig();
             MAPPER.writerWithDefaultPrettyPrinter().writeValue(
-                    path.toFile(), GatewayConfigLayout.organize(MAPPER, MAPPER.valueToTree(defaults)));
+                    path.toFile(), GatewayConfigLayout.starter(MAPPER, defaults));
             System.out.println("[gateway] wrote grouped v2 default config to " + path.toAbsolutePath());
             return defaults;
         }

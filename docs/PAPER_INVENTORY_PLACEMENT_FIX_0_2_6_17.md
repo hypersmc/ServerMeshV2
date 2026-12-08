@@ -42,6 +42,11 @@ the interactable surface.
 - \`player.updateInventory()\` sends the authoritative correction back through
   the existing Paper→Gateway private player packet relay; a rejected use
   also resends inventory to correct ghost items.
+- Paper listens to accepted `InventoryCreativeEvent` changes on an active
+  backend CraftPlayer and resends its authoritative inventory next tick,
+  so creative client edits do not leave Gateway's shadow stale indefinitely.
+- Placements fail closed while the controlling Paper inventory is still
+  initializing, instead of falling back to an old Gateway inventory.
 - Right-clicking an interactable while sneaking skips its normal use/open
   branch and enters block placement (the expected Minecraft behavior).
 - Cross-shard placements whose block owner differs from the active Paper

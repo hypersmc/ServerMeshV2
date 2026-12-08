@@ -31,6 +31,13 @@ jobs:
         run: mvn -B -pl servermesh-node-paper-adapter,servermesh-gateway -am test
       - name: Build all deployable JARs
         run: bash scripts/build.sh
+      - name: Verify signed dependency metadata was removed from shaded JARs
+        run: |
+          java scripts/VerifyShadedJars.java \
+            dist/servermesh-gateway.jar \
+            dist/servermesh-node-paper-adapter.jar \
+            dist/servermesh-bootstrap.jar
+          java -jar dist/servermesh-bootstrap.jar --help
       - name: Upload deployment bundle
         uses: actions/upload-artifact@v4
         with:

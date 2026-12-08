@@ -106,9 +106,10 @@ persistentTransport:
   statusIntervalMillis: 500
 
 # REQUIRED native binary TCP chunk data over the existing mTLS Gateway listener.
-# Gateway must use the same nativeChunkTransportSharedSecret. This is separate
-# from TLS certificate authentication (defense in depth).
-# Generate a strong random secret: openssl rand -hex 32 (never commit the real value).
+# With automatic mTLS enrollment, leave sharedSecret empty: ServerMesh uses
+# this shard's own meshSecurity.enrollmentToken for the extra native chunk HMAC.
+# With manual/external mTLS certificates, set a separate random 32+ character
+# sharedSecret here and the same value in Gateway's transport configuration.
 nativeChunkTransport:
   enabled: true
   sharedSecret: ""

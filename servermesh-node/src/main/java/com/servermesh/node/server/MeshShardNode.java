@@ -42,7 +42,9 @@ import com.servermesh.common.world.PrewarmChunksRequest;
 import com.servermesh.common.world.PortalResolveRequest;
 import com.servermesh.common.world.PortalResolveResponse;
 import com.servermesh.node.config.NodeConfig;
-import com.servermesh.node.http.MeshHttpServer;
+import com.servermesh.node.transport.DemoNativeChunkClient;
+import com.servermesh.common.security.MeshTls;
+import com.servermesh.common.world.NativeChunkDataProtocol;
 import com.servermesh.nodeapi.MeshNodeEndpoints;
 import com.servermesh.nodeapi.transport.PersistentNodeStatusClient;
 
@@ -72,6 +74,7 @@ public final class MeshShardNode {
     private final Map<BlockPos, String> blockOverrides = new ConcurrentHashMap<>();
     private final Map<String, MutableMeshEntity> meshEntities = new ConcurrentHashMap<>();
     private PersistentNodeStatusClient persistentTransport;
+    private DemoNativeChunkClient nativeChunkData;
 
     private record BlockPos(int x, int y, int z) {}
 
@@ -227,450 +230,29 @@ public final class MeshShardNode {
     }
 
     private void start() throws Exception {
-        MeshHttpServer http = new MeshHttpServer(new InetSocketAddress(config.host, config.controlPort), MAPPER);
-
-        http.get(MeshNodeEndpoints.HEALTH, ctx -> ctx.json(Map.of(
-                "ok", true,
-                "version", ServerMeshBuild.version(),
-                "shardId", config.shardId,
-                "time", Instant.now().toString(),
-                "authorityPlayers", authorityPlayers.size(),
-                "shadowPlayers", shadowPlayers.size(),
-                "preparedPlayers", preparedPlayers.size(),
-                "warmedChunks", warmedChunks.size(),
-                "blockOverrides", blockOverrides.size(),
-                "entities", meshEntities.size()
-        )));
-
-        http.get(MeshNodeEndpoints.DEBUG_PLAYERS, ctx -> ctx.json(new PlayerDebugResponse(
-                config.shardId,
-                playerSnapshots(authorityPlayers),
-                playerSnapshots(shadowPlayers),
-                playerSnapshots(preparedPlayers)
-        )));
-
-        http.post(MeshNodeEndpoints.PLAYERS_NEAR, ctx -> {
-            PlayerStreamRequest request = ctx.jsonBody(PlayerStreamRequest.class);
-            double radiusSq = request.radiusBlocks() * request.radiusBlocks();
-            Map<UUID, MeshPlayerSnapshot> nearby = new java.util.LinkedHashMap<>();
-
-            // Prefer authoritative copies when this shard has both authority and a
-            // stale shadow/prepared record for the same UUID.
-            authorityPlayers.values().stream()
-                    .map(record -> record.snapshot(config.shardId))
-                    .filter(snapshot -> distanceSq(snapshot.pose().x(), snapshot.pose().y(), snapshot.pose().z(),
-                            request.centerX(), request.centerY(), request.centerZ()) <= radiusSq)
-                    .forEach(snapshot -> nearby.put(snapshot.playerId(), snapshot));
-
-            if (request.includeShadows()) {
-                shadowPlayers.values().stream()
-                        .map(record -> record.snapshot(config.shardId))
-                        .filter(snapshot -> distanceSq(snapshot.pose().x(), snapshot.pose().y(), snapshot.pose().z(),
-                                request.centerX(), request.centerY(), request.centerZ()) <= radiusSq)
-                        .forEach(snapshot -> nearby.putIfAbsent(snapshot.playerId(), snapshot));
-            }
-
-            ctx.json(new PlayerStreamResponse(config.shardId, config.dimension, List.copyOf(nearby.values())));
-        });
-
-        http.post(MeshNodeEndpoints.CHUNK_SNAPSHOT, ctx -> {
-            ChunkSnapshotRequest request = ctx.jsonBody(ChunkSnapshotRequest.class);
-            ChunkKey key = new ChunkKey(request.chunkX(), request.chunkZ());
-            if (!ownsChunkWithOverlap(request.chunkX(), request.chunkZ())) {
-                ctx.jsonStatus(404, Ack.fail("chunk is outside shard bounds: " + request.chunkX() + "," + request.chunkZ()));
-                return;
-            }
-            ctx.json(warmedChunks.computeIfAbsent(key.packed(), ignored -> makeChunkSnapshot(request.chunkX(), request.chunkZ())));
-        });
-
-        http.post(MeshNodeEndpoints.PREWARM_CHUNKS, ctx -> {
-            PrewarmChunksRequest request = ctx.jsonBody(PrewarmChunksRequest.class);
-            int centerChunkX = Math.floorDiv((int) Math.floor(request.centerX()), 16);
-            int centerChunkZ = Math.floorDiv((int) Math.floor(request.centerZ()), 16);
-            int loaded = 0;
-            for (int cx = centerChunkX - request.radiusChunks(); cx <= centerChunkX + request.radiusChunks(); cx++) {
-                for (int cz = centerChunkZ - request.radiusChunks(); cz <= centerChunkZ + request.radiusChunks(); cz++) {
-                    if (!ownsChunkWithOverlap(cx, cz)) continue;
-                    int snapshotChunkX = cx;
-                    int snapshotChunkZ = cz;
-                    ChunkKey key = new ChunkKey(snapshotChunkX, snapshotChunkZ);
-                    warmedChunks.computeIfAbsent(key.packed(), ignored -> makeChunkSnapshot(snapshotChunkX, snapshotChunkZ));
-                    loaded++;
-                }
-            }
-            ctx.json(Ack.ok("prewarmed " + loaded + " candidate chunks on " + config.shardId));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_PREPARE_IMPORT, ctx -> {
-            PlayerAuthorityRequest request = ctx.jsonBody(PlayerAuthorityRequest.class);
-            Ack validation = validatePlayerAuthorityRequest(request, true);
-            if (!validation.ok()) {
-                ctx.jsonStatus(409, validation);
-                return;
-            }
-            PlayerRecord record = PlayerRecord.fromSnapshot(request.snapshot(), "prepared");
-            preparedPlayers.put(request.playerId(), record);
-            shadowPlayers.put(request.playerId(), record.withState("shadow-prepared"));
-            System.out.printf("[%s] prepared player authority import for %s from %s transfer=%s (%s)%n",
-                    config.shardId, request.playerId(), request.sourceShardId(), request.transferId(), request.reason());
-            ctx.json(Ack.ok("prepared player import on " + config.shardId));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_PROMOTE, ctx -> {
-            PlayerAuthorityRequest request = ctx.jsonBody(PlayerAuthorityRequest.class);
-            Ack validation = validatePlayerAuthorityRequest(request, true);
-            if (!validation.ok()) {
-                ctx.jsonStatus(409, validation);
-                return;
-            }
-            PlayerRecord prepared = preparedPlayers.remove(request.playerId());
-            PlayerRecord record = prepared == null
-                    ? PlayerRecord.fromSnapshot(request.snapshot(), "authority")
-                    : prepared.withState("authority");
-            authorityPlayers.put(request.playerId(), record);
-            shadowPlayers.remove(request.playerId());
-            lastInputSequence.put(request.playerId(), request.snapshot().sequence());
-            clearFoodReplay(request.playerId());
-            System.out.printf("[%s] promoted player authority for %s user=%s seq=%d at %.2f %.2f %.2f transfer=%s (%s)%n",
-                    config.shardId, request.playerId(), record.username(), record.sequence(),
-                    record.pose().x(), record.pose().y(), record.pose().z(), request.transferId(), request.reason());
-            ctx.json(Ack.ok("player authority promoted on " + config.shardId));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_DEMOTE, ctx -> {
-            PlayerAuthorityRequest request = ctx.jsonBody(PlayerAuthorityRequest.class);
-            authorityPlayers.remove(request.playerId());
-            lastInputSequence.remove(request.playerId());
-            preparedPlayers.remove(request.playerId());
-            clearFoodReplay(request.playerId());
-            if (request.snapshot() != null) {
-                shadowPlayers.put(request.playerId(), PlayerRecord.fromSnapshot(request.snapshot(), "shadow-after-demote"));
-            }
-            System.out.printf("[%s] demoted player authority for %s -> shadow target=%s transfer=%s (%s)%n",
-                    config.shardId, request.playerId(), request.targetShardId(), request.transferId(), request.reason());
-            ctx.json(Ack.ok("player authority demoted on " + config.shardId));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_SHADOW, ctx -> {
-            PlayerShadowUpdateRequest request = ctx.jsonBody(PlayerShadowUpdateRequest.class);
-            if (request.playerId() == null) {
-                ctx.jsonStatus(400, Ack.fail("missing player id"));
-                return;
-            }
-            if (request.remove()) {
-                shadowPlayers.remove(request.playerId());
-                preparedPlayers.remove(request.playerId());
-                clearFoodReplay(request.playerId());
-                System.out.printf("[%s] removed shadow player %s from source=%s (%s)%n",
-                        config.shardId, request.playerId(), request.sourceShardId(), request.reason());
-                ctx.json(Ack.ok("shadow removed on " + config.shardId));
-                return;
-            }
-            if (request.snapshot() == null) {
-                ctx.jsonStatus(400, Ack.fail("missing player snapshot"));
-                return;
-            }
-            if (authorityPlayers.containsKey(request.playerId())) {
-                ctx.json(Ack.ok("ignored shadow because player is authoritative on " + config.shardId));
-                return;
-            }
-            PlayerRecord record = PlayerRecord.fromSnapshot(request.snapshot(), "shadow");
-            shadowPlayers.put(request.playerId(), record);
-            ctx.json(Ack.ok("shadow updated on " + config.shardId + " seq=" + record.sequence()));
-        });
-
-        // Compatibility endpoints kept for older gateway builds. New builds use /player/* above.
-        http.post(MeshNodeEndpoints.AUTHORITY_PROMOTE, ctx -> {
-            AuthorityUpdateRequest request = ctx.jsonBody(AuthorityUpdateRequest.class);
-            PlayerSnapshot snapshot = new PlayerSnapshot(
-                    request.playerId(),
-                    request.playerId().toString(),
-                    0L,
-                    request.pose(),
-                    true,
-                    config.shardId,
-                    20.0D,
-                    20,
-                    true,
-                    System.currentTimeMillis()
-            );
-            authorityPlayers.put(request.playerId(), PlayerRecord.fromSnapshot(snapshot, "authority-compat"));
-            lastInputSequence.put(request.playerId(), 0L);
-            clearFoodReplay(request.playerId());
-            System.out.printf("[%s] promote authority for %s at %.2f %.2f %.2f (%s)%n",
-                    config.shardId, request.playerId(), request.pose().x(), request.pose().y(), request.pose().z(), request.reason());
-            ctx.json(Ack.ok("promoted on " + config.shardId));
-        });
-
-        http.post(MeshNodeEndpoints.AUTHORITY_DEMOTE, ctx -> {
-            AuthorityUpdateRequest request = ctx.jsonBody(AuthorityUpdateRequest.class);
-            authorityPlayers.remove(request.playerId());
-            lastInputSequence.remove(request.playerId());
-            clearFoodReplay(request.playerId());
-            System.out.printf("[%s] demote authority for %s (%s)%n", config.shardId, request.playerId(), request.reason());
-            ctx.json(Ack.ok("demoted on " + config.shardId));
-        });
-
-        http.post(MeshNodeEndpoints.INPUT_PLAYER, ctx -> {
-            PlayerInputFrame frame = ctx.jsonBody(PlayerInputFrame.class);
-            PlayerRecord current = authorityPlayers.get(frame.playerId());
-            if (current == null) {
-                ctx.jsonStatus(409, Ack.fail("player is not authoritative on " + config.shardId));
-                return;
-            }
-            if (!current.alive()) {
-                ctx.jsonStatus(409, Ack.fail("player is dead on " + config.shardId));
-                return;
-            }
-            long last = lastInputSequence.getOrDefault(frame.playerId(), 0L);
-            if (frame.sequence() < last) {
-                ctx.json(Ack.ok("stale input ignored by " + config.shardId + " seq=" + frame.sequence() + " last=" + last));
-                return;
-            }
-            lastInputSequence.put(frame.playerId(), frame.sequence());
-            authorityPlayers.put(frame.playerId(), current.withInput(frame, config.shardId));
-            ctx.json(Ack.ok("input accepted by " + config.shardId + " seq=" + frame.sequence()));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_RESPAWN, ctx -> {
-            PlayerRespawnRequest request = ctx.jsonBody(PlayerRespawnRequest.class);
-            if (request == null || request.playerId() == null) {
-                ctx.jsonStatus(400, PlayerRespawnResponse.fail("missing player id"));
-                return;
-            }
-            PlayerRecord current = authorityPlayers.get(request.playerId());
-            if (current == null) {
-                ctx.jsonStatus(409, PlayerRespawnResponse.fail("player is not authoritative on " + config.shardId));
-                return;
-            }
-            PlayerRecord updated = current.withRespawn(request, config.shardId);
-            authorityPlayers.put(request.playerId(), updated);
-            lastInputSequence.put(request.playerId(), updated.sequence());
-            lastPlayerDamageAt.remove(request.playerId());
-            clearFoodReplay(request.playerId());
-            shadowPlayers.remove(request.playerId());
-            preparedPlayers.remove(request.playerId());
-            System.out.printf("[%s] player %s respawned at %.2f %.2f %.2f health=%.1f food=%d (%s)%n",
-                    config.shardId, request.playerId(), updated.pose().x(), updated.pose().y(), updated.pose().z(),
-                    updated.health(), updated.food(), request.reason());
-            ctx.json(PlayerRespawnResponse.ok("player respawned on " + config.shardId, updated.snapshot(config.shardId)));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_COMMAND, ctx -> {
-            PlayerCommandRequest request = ctx.jsonBody(PlayerCommandRequest.class);
-            ctx.json(PlayerCommandResponse.accepted("demo node " + config.shardId + " has no Paper command dispatcher", false));
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_FOOD, ctx -> {
-            PlayerFoodResponse response = handlePlayerFood(ctx.jsonBody(PlayerFoodRequest.class));
-            if (response.ok()) ctx.json(response); else ctx.jsonStatus(409, response);
-        });
-
-        http.post(MeshNodeEndpoints.PORTAL_RESOLVE, ctx -> {
-            PortalResolveResponse response = handlePortalResolve(ctx.jsonBody(PortalResolveRequest.class));
-            if (response.ok()) ctx.json(response); else ctx.jsonStatus(409, response);
-        });
-
-        http.post(MeshNodeEndpoints.PLAYER_DAMAGE, ctx -> {
-            PlayerDamageRequest request = ctx.jsonBody(PlayerDamageRequest.class);
-            if (request == null || request.targetId() == null) {
-                ctx.jsonStatus(400, PlayerDamageResponse.fail("missing target player id"));
-                return;
-            }
-            PlayerRecord current = authorityPlayers.get(request.targetId());
-            if (current == null) {
-                ctx.jsonStatus(409, PlayerDamageResponse.fail("target player is not authoritative on " + config.shardId));
-                return;
-            }
-            if (!current.alive()) {
-                ctx.json(PlayerDamageResponse.ok("target already dead on " + config.shardId, current.snapshot(config.shardId), true, false, 0.0D, 0.0D, 0.0D, 0L));
-                return;
-            }
-
-            long now = System.currentTimeMillis();
-            long invulnerabilityMillis = Math.max(0L, request.invulnerabilityMillis());
-            Long previousDamageAt = lastPlayerDamageAt.get(request.targetId());
-            if (previousDamageAt != null && now - previousDamageAt < invulnerabilityMillis) {
-                long remaining = invulnerabilityMillis - (now - previousDamageAt);
-                ctx.json(PlayerDamageResponse.ok(
-                        "target invulnerable on " + config.shardId,
-                        current.snapshot(config.shardId),
-                        false,
-                        false,
-                        0.0D,
-                        0.0D,
-                        0.0D,
-                        remaining
-                ));
-                return;
-            }
-
-            PlayerRecord updated = current.withDamage(request.damage());
-            authorityPlayers.put(request.targetId(), updated);
-            lastPlayerDamageAt.put(request.targetId(), now);
-
-            double horizontal = Math.max(0.0D, request.knockbackHorizontal());
-            double vertical = Math.max(0.0D, request.knockbackVertical());
-            double dx = updated.pose().x() - request.attackerX();
-            double dz = updated.pose().z() - request.attackerZ();
-            double length = Math.sqrt(dx * dx + dz * dz);
-            if (length < 0.0001D) {
-                // Fallback direction if the attacker and target are practically on the same X/Z.
-                dx = 1.0D;
-                dz = 0.0D;
-                length = 1.0D;
-            }
-            double knockbackX = dx / length * horizontal;
-            double knockbackY = vertical;
-            double knockbackZ = dz / length * horizontal;
-
-            System.out.printf("[%s] player %s damaged by %s amount=%.1f health=%.1f alive=%s kb=%.2f,%.2f,%.2f (%s)%n",
-                    config.shardId, request.targetId(), request.attackerId(), request.damage(), updated.health(), updated.alive(),
-                    knockbackX, knockbackY, knockbackZ, request.reason());
-            ctx.json(PlayerDamageResponse.ok(
-                    "player damage accepted by " + config.shardId,
-                    updated.snapshot(config.shardId),
-                    !updated.alive(),
-                    true,
-                    knockbackX,
-                    knockbackY,
-                    knockbackZ,
-                    0L
-            ));
-        });
-
-        http.post(MeshNodeEndpoints.ENTITIES_NEAR, ctx -> {
-            EntityStreamRequest request = ctx.jsonBody(EntityStreamRequest.class);
-            long nowMillis = System.currentTimeMillis();
-            double radiusSq = request.radiusBlocks() * request.radiusBlocks();
-            List<MeshEntitySnapshot> nearby = meshEntities.values().stream()
-                    .peek(entity -> entity.updateMotion(config, nowMillis))
-                    .map(MutableMeshEntity::snapshot)
-                    .filter(entity -> distanceSq(entity.x(), entity.y(), entity.z(), request.centerX(), request.centerY(), request.centerZ()) <= radiusSq)
-                    .toList();
-            ctx.json(new EntityStreamResponse(config.shardId, config.dimension, nearby));
-        });
-
-        http.post(MeshNodeEndpoints.ENTITY_INTERACT, ctx -> {
-            EntityInteractionRequest request = ctx.jsonBody(EntityInteractionRequest.class);
-            MutableMeshEntity entity = meshEntities.get(request.entityId());
-            if (entity == null) {
-                ctx.jsonStatus(404, EntityInteractionResponse.fail("unknown entity: " + request.entityId()));
-                return;
-            }
-            entity.updateMotion(config, System.currentTimeMillis());
-
-            String action = request.action() == null ? "" : request.action();
-            if (EntityInteractionRequest.ATTACK.equals(action)) {
-                entity.health -= 4.0D;
-                entity.interactions++;
-                if (entity.health <= 0.0D) {
-                    meshEntities.remove(entity.entityId);
-                    System.out.printf("[%s] entity %s killed by %s%n", config.shardId, entity.entityId, request.playerId());
-                    ctx.json(EntityInteractionResponse.removed("entity removed by " + config.shardId));
-                    return;
-                }
-                entity.customName = entity.baseName + " | hp " + Math.max(0, (int) Math.ceil(entity.health));
-                System.out.printf("[%s] entity %s attacked by %s hp=%.1f%n", config.shardId, entity.entityId, request.playerId(), entity.health);
-                ctx.json(EntityInteractionResponse.ok("attack accepted by " + config.shardId, entity.snapshot()));
-                return;
-            }
-
-            if (EntityInteractionRequest.INTERACT.equals(action) || EntityInteractionRequest.INTERACT_AT.equals(action)) {
-                entity.interactions++;
-                entity.customName = entity.baseName + " | used " + entity.interactions;
-                System.out.printf("[%s] entity %s interacted by %s count=%d%n", config.shardId, entity.entityId, request.playerId(), entity.interactions);
-                ctx.json(EntityInteractionResponse.ok("interact accepted by " + config.shardId, entity.snapshot()));
-                return;
-            }
-
-            ctx.jsonStatus(400, EntityInteractionResponse.fail("unknown entity action: " + request.action()));
-        });
-
-        http.post(MeshNodeEndpoints.ENTITY_IMPORT, ctx -> {
-            EntityTransferRequest request = ctx.jsonBody(EntityTransferRequest.class);
-            if (request.snapshot() == null) {
-                ctx.jsonStatus(400, EntityTransferResponse.fail("missing entity snapshot"));
-                return;
-            }
-            if (request.entityId() == null || request.entityId().isBlank()) {
-                ctx.jsonStatus(400, EntityTransferResponse.fail("missing entity id"));
-                return;
-            }
-            if (request.targetShardId() != null && !request.targetShardId().isBlank() && !config.shardId.equals(request.targetShardId())) {
-                ctx.jsonStatus(409, EntityTransferResponse.fail("wrong import target. request=" + request.targetShardId() + " node=" + config.shardId));
-                return;
-            }
-            if (!ownsBlockStrict(request.snapshot().x(), request.snapshot().z())) {
-                ctx.jsonStatus(409, EntityTransferResponse.fail("entity position is outside target shard bounds: "
-                        + request.snapshot().x() + "," + request.snapshot().z()));
-                return;
-            }
-
-            long nowMillis = System.currentTimeMillis();
-            MeshEntitySnapshot importedSnapshot = retargetSnapshot(request.entityId(), config.shardId, request.snapshot());
-            MutableMeshEntity imported = MutableMeshEntity.fromTransferred(importedSnapshot, config, nowMillis);
-            MutableMeshEntity previous = meshEntities.putIfAbsent(request.entityId(), imported);
-            MeshEntitySnapshot responseSnapshot = previous == null ? imported.snapshot() : previous.snapshot();
-            System.out.printf("[%s] imported entity %s from %s transfer=%s (%s)%n",
-                    config.shardId, request.entityId(), request.sourceShardId(), request.transferId(), request.reason());
-            ctx.json(EntityTransferResponse.ok("imported on " + config.shardId, responseSnapshot));
-        });
-
-        http.post(MeshNodeEndpoints.ENTITY_EXPORT, ctx -> {
-            EntityTransferRequest request = ctx.jsonBody(EntityTransferRequest.class);
-            if (request.entityId() == null || request.entityId().isBlank()) {
-                ctx.jsonStatus(400, EntityTransferResponse.fail("missing entity id"));
-                return;
-            }
-            MutableMeshEntity entity = meshEntities.remove(request.entityId());
-            if (entity == null) {
-                ctx.jsonStatus(404, EntityTransferResponse.fail("unknown entity: " + request.entityId()));
-                return;
-            }
-            entity.updateMotion(config, System.currentTimeMillis());
-            MeshEntitySnapshot snapshot = entity.snapshot();
-            System.out.printf("[%s] exported entity %s to %s transfer=%s (%s)%n",
-                    config.shardId, request.entityId(), request.targetShardId(), request.transferId(), request.reason());
-            ctx.json(EntityTransferResponse.ok("exported from " + config.shardId, snapshot));
-        });
-
-        http.post(MeshNodeEndpoints.BLOCK_MUTATE, ctx -> {
-            BlockMutationRequest request = ctx.jsonBody(BlockMutationRequest.class);
-            if (!ownsBlockStrict(request.blockX(), request.blockZ())) {
-                ctx.jsonStatus(409, BlockMutationResponse.fail("block is outside shard authority bounds: " + request.blockX() + "," + request.blockZ()));
-                return;
-            }
-
-            String action = request.action() == null ? "" : request.action();
-            BlockPos pos = new BlockPos(request.blockX(), request.y(), request.blockZ());
-            if (BlockMutationRequest.BREAK.equals(action)) {
-                blockOverrides.put(pos, "minecraft:air");
-            } else if (BlockMutationRequest.PLACE.equals(action)) {
-                String block = request.block() == null || request.block().isBlank() ? "minecraft:stone" : request.block();
-                blockOverrides.put(pos, block);
-            } else {
-                ctx.jsonStatus(400, BlockMutationResponse.fail("unknown block action: " + request.action()));
-                return;
-            }
-
-            int chunkX = Math.floorDiv(request.blockX(), 16);
-            int chunkZ = Math.floorDiv(request.blockZ(), 16);
-            ChunkSnapshot snapshot = makeChunkSnapshot(chunkX, chunkZ);
-            warmedChunks.put(new ChunkKey(chunkX, chunkZ).packed(), snapshot);
-
-            System.out.printf("[%s] block %s by %s at %d,%d,%d -> %s%n",
-                    config.shardId, action, request.playerId(), request.blockX(), request.y(), request.blockZ(), request.block());
-            ctx.json(BlockMutationResponse.ok("block mutation accepted by " + config.shardId, snapshot));
-        });
-
-        http.start();
+        if (!config.persistentTransportEnabled) {
+            throw new IllegalArgumentException("0.2.6.13 demo node requires persistentTransportEnabled=true");
+        }
+        // No HTTP handlers or HTTP listener are created by the demo node.
+        // Fail closed until valid per-shard certificates and the native chunk
+        // HMAC secret are mounted into this container.
+        MeshTls.context();
+        NativeChunkDataProtocol.validateSecret(config.nativeChunkTransportSharedSecret);
         startPersistentTransport();
-        System.out.printf("[node] %s ready at http://%s:%d bounds=%s%n",
-                config.shardId, config.host, config.controlPort, config.bounds);
+        nativeChunkData = new DemoNativeChunkClient(config.shardId, config.dimension,
+                config.gatewayTransportHost, config.gatewayTransportPort,
+                config.nativeChunkTransportSharedSecret, MAPPER, this::makeChunkSnapshot);
+        nativeChunkData.start();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            nativeChunkData.close();
+            if (persistentTransport != null) persistentTransport.close();
+        }, "servermesh-demo-shutdown"));
+        System.out.printf("[demo-node] %s ready: mTLS TCP-only gateway=%s:%d (NO HTTP listener)%n",
+                config.shardId, config.gatewayTransportHost, config.gatewayTransportPort);
+        // The native/control clients use daemon workers; keep this server process
+        // alive until its orchestrator stops it.
+        new java.util.concurrent.CountDownLatch(1).await();
     }
-
-
 
     private Object handlePersistentRequest(String operation, JsonNode body) throws Exception {
         return switch (operation) {
@@ -735,7 +317,8 @@ public final class MeshShardNode {
         int chunkZ = Math.floorDiv(request.blockZ(), 16);
         ChunkSnapshot snapshot = makeChunkSnapshot(chunkX, chunkZ);
         warmedChunks.put(new ChunkKey(chunkX, chunkZ).packed(), snapshot);
-        return BlockMutationResponse.ok("block mutation accepted by " + config.shardId, snapshot);
+        return BlockMutationResponse.ok("block mutation accepted by " + config.shardId,
+                request.includeSnapshot() ? snapshot : null);
     }
 
     private PlayerStreamResponse handlePlayersNear(PlayerStreamRequest request) {

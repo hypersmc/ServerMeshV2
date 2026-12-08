@@ -88,7 +88,7 @@ public final class GatewayConfigLayout {
                 "spawnX", "spawnY", "spawnZ", "spawnDimension",
                 "worldProfile", "defaultDimension",
                 "shards", "handoffHysteresisBlocks", "handoffCooldownMillis",
-                "nodeTransport", "persistentTransportEnabled", "persistentTransportHost",
+                "nodeTransport", "autoMeshCertificates", "persistentTransportEnabled", "persistentTransportHost",
                 "persistentTransportPort", "persistentTransportRequestReplyEnabled",
                 "persistentTransportHeartbeatTimeoutMillis", "chunkSnapshotBinaryTransportEnabled",
                 "nativeChunkTransportSharedSecret", "nativeChunkTransportTimeoutMillis",
@@ -144,7 +144,8 @@ public final class GatewayConfigLayout {
 
         if (key.equals("worldProfile") || key.equals("defaultDimension")) return "world";
 
-        if (key.equals("nodeTransport") || key.startsWith("persistentTransport")
+        if (key.equals("autoMeshCertificates")
+                || key.equals("nodeTransport") || key.startsWith("persistentTransport")
                 || key.startsWith("nativeChunk")
                 || key.equals("chunkSnapshotBinaryTransportEnabled")) return "transport";
 

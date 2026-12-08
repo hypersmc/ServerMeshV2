@@ -452,6 +452,16 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
      * during preparation, activation, and retirement so gateway-side pickup
      * fallback cannot mutate a second inventory copy mid-handoff.
      */
+    /** Return the currently connected Paper inventory authority shard, or null. */
+    public String paperInventoryAuthorityShard(UUID playerId) {
+        if (!enabled() || !config.backendPlayerInventoryAuthorityEnabled || playerId == null) return null;
+        BackendSession active = sessions.get(playerId);
+        if (active == null || active.closing.get() || !active.verified.get() || !active.ready.get()
+                || active.activationInProgress.get() || !isControllingSession(active)
+                || active.client == null || !active.client.isConnected()) return null;
+        return active.route.shardId();
+    }
+
     public boolean hasPaperInventoryAuthority(UUID playerId) {
         if (!enabled() || !config.backendPlayerInventoryAuthorityEnabled || playerId == null) return false;
         return sessions.containsKey(playerId) || standbySessions.containsKey(playerId);

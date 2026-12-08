@@ -62,6 +62,23 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
                 thread.setDaemon(true);
                 return thread;
             }, new ThreadPoolExecutor.AbortPolicy());
+    // Keep socket reads and STATUS heartbeats responsive while Paper runs
+    // main-thread world operations. Ordered mutations prevent reordering
+    // block actions and inventory/session transitions.
+    private final ThreadPoolExecutor orderedOperations = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(256),
+            runnable -> {
+                Thread thread = new Thread(runnable, "servermesh-tcp-ordered-actions");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
+    private final ThreadPoolExecutor queries = new ThreadPoolExecutor(
+            4, 4, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(256),
+            runnable -> {
+                Thread thread = new Thread(runnable, "servermesh-tcp-queries");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
     private volatile boolean running;
 
     public PersistentNodeStatusClient(ObjectMapper mapper,
@@ -193,7 +210,30 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
             }
             return;
         }
-        handleRequestAndReply(writer, requestId, operation, body);
+        // Read-only queries may run concurrently. All state-changing actions
+        // use one ordered execution lane. Never block the heartbeat reader.
+        ThreadPoolExecutor lane = isReadOnlyQuery(operation) ? queries : orderedOperations;
+        try {
+            lane.execute(() -> {
+                try {
+                    handleRequestAndReply(writer, requestId, operation, body);
+                } catch (Exception e) {
+                    System.err.printf("[servermesh] TCP action reply failed shard=%s operation=%s: %s%n",
+                            shardId, operation, e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException full) {
+            sendError(writer, requestId, "TCP action queue full");
+        }
+    }
+
+    private static boolean isReadOnlyQuery(String operation) {
+        return MeshNodeEndpoints.ENTITIES_NEAR.equals(operation)
+                || MeshNodeEndpoints.PLAYERS_NEAR.equals(operation)
+                || MeshNodeEndpoints.BLOCK_ENTITY.equals(operation)
+                || MeshNodeEndpoints.PLAYER_BACKEND_STATUS.equals(operation)
+                || MeshNodeEndpoints.PLAYER_BACKEND_INVENTORY.equals(operation)
+                || MeshNodeEndpoints.PLAYER_BACKEND_STATE.equals(operation);
     }
 
     private void handleRequestAndReply(BufferedWriter writer, String requestId, String operation, JsonNode body) throws Exception {
@@ -271,5 +311,7 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
         running = false;
         executor.shutdownNow();
         prewarmExecutor.shutdownNow();
+        orderedOperations.shutdownNow();
+        queries.shutdownNow();
     }
 }

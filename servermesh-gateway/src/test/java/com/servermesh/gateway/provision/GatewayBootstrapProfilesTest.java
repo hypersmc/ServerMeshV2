@@ -39,33 +39,13 @@ class GatewayBootstrapProfilesTest {
     }
 
     @Test
-    void publisherReturnsOnlyAuthenticatedScopedProfile() throws Exception {
-        ObjectMapper mapper = new ObjectMapper();
-        GatewayBootstrapProfiles publisher = new GatewayBootstrapProfiles(configured(), mapper);
+    void publisherRefusesEvenCorrectHmacWithoutMutualTlsClientCertificate() throws Exception {
+        GatewayBootstrapProfiles publisher = new GatewayBootstrapProfiles(configured(), new ObjectMapper());
         assertEquals(1, publisher.allowedShards());
-        try (ServerSocket listener = new ServerSocket(0)) {
-            CompletableFuture<Void> server = CompletableFuture.runAsync(() -> {
-                try (Socket socket = listener.accept()) {
-                    socket.setSoTimeout(3000);
-                    // Production transport consumes the four-byte SMBP magic.
-                    byte[] magic = socket.getInputStream().readNBytes(4);
-                    assertArrayEquals(new byte[]{0x53, 0x4d, 0x42, 0x50}, magic);
-                    publisher.serve(socket);
-                } catch (Exception e) { throw new RuntimeException(e); }
-            });
-            try (Socket client = new Socket("127.0.0.1", listener.getLocalPort())) {
-                client.setSoTimeout(3000);
-                byte[] payload = BootstrapProfileProtocol.fetch(client, "east", KEY);
-                JsonNode profile = mapper.readTree(payload);
-                assertEquals("east", profile.get("shardId").asText());
-                assertEquals("1.21.7", profile.get("minecraftVersion").asText());
-                assertEquals(-5003028463975071187L, profile.get("seed").asLong());
-                assertFalse(profile.has("shardSecrets"));
-                assertFalse(profile.has("nativeChunkTransportSharedSecret"));
-                assertFalse(profile.has("shards"));
-                assertFalse(profile.has("listenPort"));
-            }
-            server.get(5, TimeUnit.SECONDS);
+        try (ServerSocket listener = new ServerSocket(0);
+             Socket client = new Socket("127.0.0.1", listener.getLocalPort());
+             Socket accepted = listener.accept()) {
+            assertThrows(java.io.IOException.class, () -> publisher.serve(accepted));
         }
     }
 

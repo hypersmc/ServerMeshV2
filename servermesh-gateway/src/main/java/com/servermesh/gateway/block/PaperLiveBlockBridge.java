@@ -1,5 +1,7 @@
 package com.servermesh.gateway.block;
 
+import com.servermesh.nodeapi.MeshNodeClient;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.blockentity.BlockEntityDelta;
@@ -47,6 +49,7 @@ public final class PaperLiveBlockBridge {
     private final GatewayDimensionInstances instances;
     private final ObjectMapper mapper;
     private final BlockEntityStore blockEntityStore;
+    private volatile MeshNodeClient shardClient;
 
     /** Door halves must be applied together; otherwise the client can render a split open/closed door. */
     private final Map<DoorKey, DoorGroup> pendingDoorDeltas = new ConcurrentHashMap<>();
@@ -79,6 +82,11 @@ public final class PaperLiveBlockBridge {
         this.instance = this.instances.defaultInstance();
         this.mapper = mapper;
         this.blockEntityStore = blockEntityStore;
+    }
+
+    /** Set after Gateway constructs the transport; keeps existing test constructors compatible. */
+    public void setShardClient(MeshNodeClient shardClient) {
+        this.shardClient = shardClient;
     }
 
     public void handlePush(String reportingShardId, String operation, JsonNode payload) {
@@ -149,6 +157,12 @@ public final class PaperLiveBlockBridge {
         }
 
         BlockDelta canonicalDelta = blockDeltaWithShard(delta, shardId);
+        MeshNodeClient client = shardClient;
+        if (client != null) {
+            client.invalidateChunk(shardId, canonicalDelta.dimension(),
+                    Math.floorDiv(canonicalDelta.blockX(), 16),
+                    Math.floorDiv(canonicalDelta.blockZ(), 16));
+        }
         if (isDoorBlock(canonicalDelta.block())) {
             queueDoorDelta(canonicalDelta);
             return;

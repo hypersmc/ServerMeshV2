@@ -42,7 +42,9 @@ public final class GatewayConfig {
     /** Experimental v1 native TCP binary chunk transfers over a dedicated data socket on port 25700. */
     public boolean chunkSnapshotBinaryTransportEnabled = true;
 
-    /** Required when native chunks are enabled; generate with openssl rand -hex 32. */
+    /** Optional in automatic mTLS mode: each shard uses its enrollment token as native HMAC key.
+     * With external/manually managed TLS certificates, configure a random 32+ character
+     * value and use the exact same value on all Paper nativeChunkTransport settings. */
     public String nativeChunkTransportSharedSecret = "";
 
     /** Per-chunk native data request timeout. */

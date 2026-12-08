@@ -43,17 +43,32 @@ public final class NativeChunkDataServer implements AutoCloseable {
     private volatile GatewayMeshSecurity autoSecurity;
     private volatile boolean closed;
 
-    public void setAutoSecurity(GatewayMeshSecurity security) {
-        this.autoSecurity = security;
-    }
-
     public NativeChunkDataServer(String sharedSecret, Set<String> allowedShards, ObjectMapper mapper) {
         this(sharedSecret, allowedShards, mapper, false);
     }
 
     public NativeChunkDataServer(String sharedSecret, Set<String> allowedShards,
                                  ObjectMapper mapper, boolean timingEnabled) {
-        NativeChunkDataProtocol.validateSecret(sharedSecret);
+        this(sharedSecret, allowedShards, mapper, timingEnabled, null);
+    }
+
+    /**
+     * With automatic mTLS enrollment, each shard's existing private pairing
+     * token supplies the independent native TCP HMAC key unless an explicit
+     * shared secret is configured. Manual/external PKI still requires an
+     * explicit random shared secret.
+     */
+    public NativeChunkDataServer(String sharedSecret, Set<String> allowedShards,
+                                 ObjectMapper mapper, boolean timingEnabled,
+                                 GatewayMeshSecurity autoSecurity) {
+        if (sharedSecret == null || sharedSecret.isBlank()) {
+            if (autoSecurity == null) {
+                NativeChunkDataProtocol.validateSecret(sharedSecret);
+            }
+        } else {
+            NativeChunkDataProtocol.validateSecret(sharedSecret);
+        }
+        this.autoSecurity = autoSecurity;
         this.timingEnabled = timingEnabled;
         this.sharedSecret = sharedSecret;
         this.allowedShards = Set.copyOf(allowedShards);
@@ -70,10 +85,21 @@ public final class NativeChunkDataServer implements AutoCloseable {
             socket.setSoTimeout(10000); // bounded authentication
             DataInputStream input = new DataInputStream(source);
             DataOutputStream output = new DataOutputStream(socket.getOutputStream());
-            shardId = NativeChunkDataProtocol.serverHandshake(input, output, sharedSecret);
             GatewayMeshSecurity security = autoSecurity;
-            if (security != null) security.requireAuthorized(socket, shardId);
-            else MeshTls.requireShard(socket, shardId);
+            if (security != null) {
+                // Verify the live certificate and its current Gateway-issued
+                // fingerprint BEFORE choosing the claimed shard's HMAC key.
+                String authenticatedShard = MeshTls.shardId(socket);
+                security.requireAuthorized(socket, authenticatedShard);
+                shardId = NativeChunkDataProtocol.serverHandshake(input, output, claimed -> {
+                    if (!authenticatedShard.equals(claimed)) return null;
+                    return sharedSecret != null && !sharedSecret.isBlank()
+                            ? sharedSecret : security.tokenFor(claimed);
+                });
+            } else {
+                shardId = NativeChunkDataProtocol.serverHandshake(input, output, sharedSecret);
+                MeshTls.requireShard(socket, shardId);
+            }
             if (!allowedShards.contains(shardId)) {
                 throw new IOException("native chunk connection for unconfigured shard " + shardId);
             }

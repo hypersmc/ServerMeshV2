@@ -25,12 +25,33 @@ public record BlockMutationRequest(
         /** True when the client reported that the hit happened from inside a block. */
         boolean insideBlock,
         /** Whether the authoritative shard should let the broken block create normal drops. */
-        boolean dropItems
+        boolean dropItems,
+        /** Only special through-portal preview operations need a full snapshot reply. */
+        boolean includeSnapshot
 ) {
     public static final String BREAK = "BREAK";
     public static final String PLACE = "PLACE";
     /** Right-click/use an existing block, for example lever/button/door/trapdoor/fence gate. */
     public static final String INTERACT = "INTERACT";
+
+    public BlockMutationRequest(UUID playerId,
+                                long sequence,
+                                String action,
+                                String dimension,
+                                int blockX,
+                                int y,
+                                int blockZ,
+                                String block,
+                                String blockFace,
+                                float playerYaw,
+                                float cursorX,
+                                float cursorY,
+                                float cursorZ,
+                                boolean insideBlock,
+                                boolean dropItems) {
+        this(playerId, sequence, action, dimension, blockX, y, blockZ, block, blockFace,
+                playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems, false);
+    }
 
     public BlockMutationRequest(UUID playerId,
                                 long sequence,
@@ -47,7 +68,7 @@ public record BlockMutationRequest(
                                 boolean insideBlock,
                                 boolean dropItems) {
         this(playerId, sequence, action, MeshDimension.OVERWORLD, blockX, y, blockZ, block, blockFace,
-                playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems);
+                playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems, false);
     }
 
     public BlockMutationRequest {

@@ -499,6 +499,13 @@ public final class BlockInteractionRouter implements AutoCloseable {
         PlacementBlock placementBlock = blockFromHand(player, packet.hand());
         BlockVec placePosition = placedBlockPosition(packet.blockPosition(), packet.blockFace(), clickedBlock);
         String paperShard = paperInventoryShard.apply(player.getUuid());
+        if (config.backendPlayerSessionsEnabled
+                && config.backendPlayerInventoryAuthorityEnabled && paperShard == null) {
+            BlockVec predicted = placePosition;
+            resendCurrentBlock(player, predicted.blockX(), predicted.blockY(), predicted.blockZ());
+            sendActionBar(player, Component.text("Mesh Paper inventory still initializing"));
+            return;
+        }
         String targetShard = ownerShardId(playerDimensions.dimension(player),
                 placePosition.blockX(), placePosition.blockZ());
         if (paperShard != null && !paperShard.equals(targetShard)) {

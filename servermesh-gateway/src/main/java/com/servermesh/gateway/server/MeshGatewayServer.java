@@ -122,7 +122,8 @@ public final class MeshGatewayServer {
             // Validate all shard-scoped keys and profiles before binding the
             // network listener. Profile admission can stay disabled while new
             // shards are staged from the same central profile.
-            bootstrapProfiles = new GatewayBootstrapProfiles(config, MAPPER);
+            bootstrapProfiles = new GatewayBootstrapProfiles(config, MAPPER,
+                    autoSecurity == null ? shard -> null : autoSecurity::tokenFor);
             System.out.printf("[gateway] bootstrap world profile service configured for %d shards on private mesh transport%n",
                     bootstrapProfiles.allowedShards());
         }

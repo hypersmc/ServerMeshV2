@@ -116,6 +116,65 @@ public final class BlockMutationService {
         if (request == null || request.playerId() == null) {
             return BlockMutationResponse.fail("missing player id");
         }
+        if (!BlockMutationRequest.PLACE.equals(request.action())
+                || !request.paperInventoryAuthority()) {
+            return mutateWorld(request); // legacy fallback and non-placement actions
+        }
+        if (!"MAIN_HAND".equals(request.placementHand())
+                && !"OFF_HAND".equals(request.placementHand())) {
+            return BlockMutationResponse.fail("missing authoritative placement hand");
+        }
+        org.bukkit.entity.Player paperPlayer = Bukkit.getPlayer(request.playerId());
+        if (paperPlayer == null || !paperPlayer.isOnline() || paperPlayer.getWorld() != world()) {
+            return BlockMutationResponse.fail("active Paper inventory owner unavailable for placement");
+        }
+        org.bukkit.inventory.PlayerInventory inventory = paperPlayer.getInventory();
+        boolean offHand = "OFF_HAND".equals(request.placementHand());
+        ItemStack held = offHand ? inventory.getItemInOffHand() : inventory.getItemInMainHand();
+        if (held == null || held.getAmount() <= 0 || !held.getType().isBlock()
+                || held.getType().isAir()) {
+            paperPlayer.updateInventory();
+            return BlockMutationResponse.fail("held item is empty or not a placeable block on Paper");
+        }
+        if (paperPlayer.getGameMode() != org.bukkit.GameMode.CREATIVE
+                && paperPlayer.getGameMode() != org.bukkit.GameMode.SURVIVAL) {
+            return BlockMutationResponse.fail("Paper player game mode cannot place blocks");
+        }
+
+        // Derive material from Paper's actual held item. The Gateway's shadow
+        // may lag behind a creative slot edit, swap, or cursor transaction.
+        String authoritativeMaterial = held.getType().key().asString();
+        BlockMutationRequest realRequest = new BlockMutationRequest(
+                request.playerId(), request.sequence(), request.action(), request.dimension(),
+                request.blockX(), request.y(), request.blockZ(), authoritativeMaterial,
+                request.blockFace(), request.playerYaw(), request.cursorX(), request.cursorY(),
+                request.cursorZ(), request.insideBlock(), request.dropItems(),
+                request.includeSnapshot(), request.placementHand(), true);
+
+        BlockMutationResponse result = mutateWorld(realRequest);
+        if (result.ok() && paperPlayer.getGameMode() == org.bukkit.GameMode.SURVIVAL) {
+            // Only the authoritative CraftPlayer consumes the item. Gateway
+            // receives the normal Paper slot update over its existing private
+            // player connection; Gateway must NEVER decrement its shadow.
+            if (held.getAmount() == 1) {
+                if (offHand) inventory.setItemInOffHand(new ItemStack(Material.AIR));
+                else inventory.setItemInMainHand(new ItemStack(Material.AIR));
+            } else {
+                ItemStack remaining = held.clone();
+                remaining.setAmount(held.getAmount() - 1);
+                if (offHand) inventory.setItemInOffHand(remaining);
+                else inventory.setItemInMainHand(remaining);
+            }
+        }
+        // Also repairs client-side ghost items after denied placement.
+        paperPlayer.updateInventory();
+        return result;
+    }
+
+    private BlockMutationResponse mutateWorld(BlockMutationRequest request) {
+        if (request == null || request.playerId() == null) {
+            return BlockMutationResponse.fail("missing player id");
+        }
         if (!config().dimension.equals(request.dimension())) {
             return BlockMutationResponse.fail("wrong dimension for shard " + config().shardId + ": request=" + request.dimension() + " node=" + config().dimension);
         }
@@ -153,6 +212,9 @@ public final class BlockMutationService {
         }
 
         org.bukkit.block.Block block = world.getBlockAt(request.blockX(), request.y(), request.blockZ());
+        if (BlockMutationRequest.PLACE.equals(request.action()) && !isReplaceablePaper(block)) {
+            return BlockMutationResponse.fail("Paper placement target is not replaceable");
+        }
         if (BlockMutationRequest.BREAK.equals(request.action())) {
             if (!block.getType().isAir()) {
                 if (request.dropItems()) {

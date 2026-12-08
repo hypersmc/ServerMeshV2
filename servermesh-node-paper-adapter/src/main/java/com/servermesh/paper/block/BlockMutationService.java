@@ -3,6 +3,7 @@ package com.servermesh.paper.block;
 import com.servermesh.common.blockentity.BlockEntityDelta;
 import com.servermesh.common.world.BlockMutationRequest;
 import com.servermesh.common.world.BlockMutationResponse;
+import com.servermesh.common.world.BlockDelta;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.paper.config.PaperNodeConfig;
 import com.servermesh.paper.event.ServerMeshBlockMutationEvent;
@@ -103,7 +104,7 @@ public final class BlockMutationService {
     private ChunkSnapshot mutationSnapshot(BlockMutationRequest request, int chunkX, int chunkZ) {
         return request.includeSnapshot() ? chunkSnapshotMaker.snapshot(chunkX, chunkZ) : null;
     }
-    public interface BlockDeltaPublisher { void publish(int blockX, int y, int blockZ, String materialKey, String reason); }
+    public interface BlockDeltaPublisher { BlockDelta publish(int blockX, int y, int blockZ, String materialKey, String reason); }
     public interface BlockEntityDeltaPublisher { void publish(BlockEntityDelta delta); }
     public interface PositionMutationCallback { void remove(int x, int y, int z); }
     public interface PositionReasonCallback { void schedule(int x, int y, int z, String reason); }
@@ -680,11 +681,21 @@ public final class BlockMutationService {
 
         chunkDirtyMarker.mark(lowerBlock.getChunk().getX(), lowerBlock.getChunk().getZ());
         chunkDirtyMarker.mark(upperBlock.getChunk().getX(), upperBlock.getChunk().getZ());
-        blockDeltaPublisher.publish(upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(), blockDataKey(upperBlock), "mesh-door-interact-paired-upper");
-        blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-door-interact-paired-lower");
+        BlockDelta authoritativeUpper = blockDeltaPublisher.publish(
+                upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(),
+                blockDataKey(upperBlock), "mesh-door-interact-paired-upper");
+        BlockDelta authoritativeLower = blockDeltaPublisher.publish(
+                lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(),
+                blockDataKey(lowerBlock), "mesh-door-interact-paired-lower");
 
+        // Return both final states IN THE SAME RPC reply that acknowledges the
+        // interaction. Gateway must not acknowledge the client's prediction
+        // until these Paper-authored halves have been reconciled atomically.
+        java.util.List<BlockDelta> states = new java.util.ArrayList<>(2);
+        if (authoritativeUpper != null) states.add(authoritativeUpper);
+        if (authoritativeLower != null) states.add(authoritativeLower);
         return BlockMutationResponse.ok("Paper door interaction accepted by " + config().shardId,
-                mutationSnapshot(request, chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ), states);
     }
 
     private boolean isDuplicateBlockInteraction(UUID playerId, String action, org.bukkit.block.Block block) {

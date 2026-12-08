@@ -141,6 +141,11 @@ public final class BlockInteractionRouter implements AutoCloseable {
     private final GatewayDimensionInstances dimensionInstances;
     private final BlockEntityStore blockEntityStore;
     private PlayerRespawnResolver playerRespawnResolver;
+    private volatile java.util.function.Function<UUID, String> paperInventoryShard = id -> null;
+
+    public void setPaperInventoryShardResolver(java.util.function.Function<UUID, String> resolver) {
+        this.paperInventoryShard = java.util.Objects.requireNonNull(resolver);
+    }
     private volatile PortalPreviewManager portalPreviewManager;
     private final PlayerDimensionManager playerDimensions;
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -410,7 +415,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
         if (handleThroughPortalPlacementPacket(player, packet, clickedPosition)) {
             return;
         }
-        if (isBedBlock(clickedBlock)) {
+        if (!player.isSneaking() && isBedBlock(clickedBlock)) {
             if (!isWithinInteractionReach(player, clickedPosition)) {
                 resendCurrentBlock(player, clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ());
                 sendActionBar(player, Component.text("Mesh bed use denied: too far away"));
@@ -426,7 +431,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 return;
             }
         }
-        if (isMeshGuiOpeningBlock(clickedBlock)) {
+        if (!player.isSneaking() && isMeshGuiOpeningBlock(clickedBlock)) {
             if (!isWithinInteractionReach(player, clickedPosition)) {
                 resendCurrentBlock(player, clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ());
                 sendActionBar(player, Component.text("Mesh GUI open denied: too far away"));
@@ -448,7 +453,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
             return;
         }
 
-        if (isSimpleInteractableBlock(clickedBlock)) {
+        if (!player.isSneaking() && isSimpleInteractableBlock(clickedBlock)) {
             if (!isWithinInteractionReach(player, clickedPosition)) {
                 resendCurrentBlock(player, clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ());
                 sendActionBar(player, Component.text("Mesh block interact denied: too far away"));
@@ -492,15 +497,29 @@ public final class BlockInteractionRouter implements AutoCloseable {
         }
 
         PlacementBlock placementBlock = blockFromHand(player, packet.hand());
-        if (placementBlock == null || placementBlock.block().compare(Block.AIR)) {
-            // Empty hand or non-block item. Acknowledge the client prediction sequence, but do not
-            // mutate anything. This prevents old predicted placements from being flushed by a later
-            // unrelated click.
+        BlockVec placePosition = placedBlockPosition(packet.blockPosition(), packet.blockFace(), clickedBlock);
+        String paperShard = paperInventoryShard.apply(player.getUuid());
+        String targetShard = ownerShardId(playerDimensions.dimension(player),
+                placePosition.blockX(), placePosition.blockZ());
+        if (paperShard != null && !paperShard.equals(targetShard)) {
+            // Until cross-shard inventory transactions are implemented, never
+            // authorize remote placement using a stale Gateway shadow item.
+            resendCurrentBlock(player, placePosition.blockX(), placePosition.blockY(), placePosition.blockZ());
+            sendActionBar(player, Component.text("Mesh placement requires local Paper inventory authority"));
+            return;
+        }
+        boolean paperOwnsInventory = paperShard != null;
+        if (!paperOwnsInventory && (placementBlock == null || placementBlock.block().compare(Block.AIR))) {
+            // Legacy fallback only: without a real Paper player, Gateway must
+            // use its own inventory. An active Paper session NEVER trusts it.
+            resendCurrentBlock(player, placePosition.blockX(), placePosition.blockY(), placePosition.blockZ());
             return;
         }
 
-        Block block = placementBlock.block();
-        BlockVec placePosition = placedBlockPosition(packet.blockPosition(), packet.blockFace(), clickedBlock);
+        // Paper decides the material from its actual live held stack, never
+        // from the asynchronous Minestom shadow. A conservative solid block is
+        // used solely for Gateway's collision precheck when that shadow is empty.
+        Block block = placementBlock == null ? Block.STONE : placementBlock.block();
         PlacementValidation validation = validatePlacement(player, clickedPosition, placePosition, block);
         if (!validation.allowed()) {
             // The client may have predicted a placement. Restore the authoritative target block
@@ -513,7 +532,8 @@ public final class BlockInteractionRouter implements AutoCloseable {
             return;
         }
 
-        boolean complexPaperPlacement = isComplexPaperPlacement(placementBlock.materialKey());
+        String placementKey = placementBlock == null ? "minecraft:air" : placementBlock.materialKey();
+        boolean complexPaperPlacement = paperOwnsInventory || isComplexPaperPlacement(placementKey);
         if (complexPaperPlacement) {
             // The vanilla client may locally predict only the lower/default block for complex
             // placeables such as doors. Clear the predicted blocks immediately and let the Paper
@@ -528,7 +548,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 placePosition.blockX(),
                 placePosition.blockY(),
                 placePosition.blockZ(),
-                placementBlock.materialKey(),
+                placementKey,
                 packet.sequence(),
                 packet.blockFace().name(),
                 player.getPosition().yaw(),
@@ -3776,7 +3796,14 @@ public final class BlockInteractionRouter implements AutoCloseable {
 
         UUID playerId = player.getUuid();
         long seq = sequence.incrementAndGet();
-        BlockMutationRequest request = new BlockMutationRequest(playerId, seq, action, dimension, blockX, y, blockZ, block, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems, throughPortal);
+        boolean authoritativePaperPlacement = BlockMutationRequest.PLACE.equals(action)
+                && placementHand != null && !throughPortal
+                && owner.shardId().equals(paperInventoryShard.apply(playerId));
+        BlockMutationRequest request = new BlockMutationRequest(playerId, seq, action, dimension,
+                blockX, y, blockZ, block, blockFace, playerYaw, cursorX, cursorY, cursorZ,
+                insideBlock, dropItems, throughPortal,
+                placementHand == PlayerHand.OFF ? "OFF_HAND" : "MAIN_HAND",
+                authoritativePaperPlacement);
 
         Block before = localRefreshPosition == null
                 ? Block.AIR
@@ -3808,7 +3835,9 @@ public final class BlockInteractionRouter implements AutoCloseable {
                     return;
                 }
                 if (BlockMutationRequest.PLACE.equals(action)) {
-                    consumePlacedItemIfNeeded(player, placementHand, block);
+                    if (!request.paperInventoryAuthority()) {
+                        consumePlacedItemIfNeeded(player, placementHand, block);
+                    } // Paper decrements the actual CraftPlayer inventory and relays its slot correction.
                 } else if (BlockMutationRequest.BREAK.equals(action)) {
                     GatewayToolDurability.damageAfterSuccessfulBreak(player, breakTool);
                 }

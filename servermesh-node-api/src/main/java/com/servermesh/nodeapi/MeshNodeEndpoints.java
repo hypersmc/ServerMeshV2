@@ -1,12 +1,9 @@
 package com.servermesh.nodeapi;
 
 /**
- * Current demo HTTP endpoint names for a mesh node.
- *
- * These constants document the v0 node contract used by the demo Minestom-like
- * standalone node and by the gateway HTTP adapter. A future Paper adapter can
- * expose the same contract, or a persistent transport can map these operations
- * to framed messages while keeping the gateway-facing MeshNodeClient unchanged.
+ * Stable logical names for ServerMesh operations on the authenticated mTLS
+ * persistent control channel. The leading-slash values are protocol IDs,
+ * not HTTP paths or exposed web endpoints.
  */
 public final class MeshNodeEndpoints {
     private MeshNodeEndpoints() {}

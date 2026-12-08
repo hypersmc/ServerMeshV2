@@ -179,6 +179,25 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## Automatic TLS certificate enrollment for hosted servers (0.2.6.14)
+
+**No root/shell, manually generated PKCS12 files, custom environment variables,
+or new network port required.** After editing `gateway.json` with shard
+routes and restarting Gateway, it creates its private CA and per-shard
+enrollment tokens inside its own `servermesh-security/` directory.
+Paste each shard's token into its Paper adapter `meshSecurity.enrollmentToken`
+and restart Paper: the adapter generates a private key, authenticates the
+Gateway, enrolls for a signed certificate and then uses mutual TLS for normal
+control/chunk traffic. The same identity is shared with the pre-start
+Bootstrap launcher, where enabled.
+
+Adding/removing configured shards reconciles tokens and authorized identities
+automatically on **Gateway restart**. Paper verifies/renews its identity on
+**Paper restart**. Existing world folders remain untouched.
+
+Read [`docs/AUTO_MTLS_0_2_6_14.md`](docs/AUTO_MTLS_0_2_6_14.md)
+for full instructions, trust model, backups and private hosting considerations.
+
 ## Gateway configuration v2 — grouped, compact and backward compatible
 
 The recommended [`configs/gateway.json`](configs/gateway.json) now uses

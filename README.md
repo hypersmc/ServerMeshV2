@@ -179,6 +179,20 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## 0.2.6.15 — shaded JAR signature hotfix
+
+The Bouncy Castle certificate libraries included signed JAR metadata that
+became invalid when Maven Shade repackaged the dependencies. All deployable
+shaded modules now remove the original `META-INF/*.SF`, `*.RSA`,
+`*.DSA` and `*.EC` files; the executable JAR has a new manifest,
+so those original signatures cannot remain valid. This fixes Java's
+`Invalid signature file digest for Manifest main attributes` startup error.
+
+Local `bash scripts/build.sh` and GitHub Actions now read and verify every
+entry in each packaged deployable JAR before declaring a build successful.
+**Do not disable JVM signature verification.** Deploy matching Gateway,
+Paper adapter and Bootstrap artifacts from 0.2.6.15.
+
 ## Automatic TLS certificate enrollment for hosted servers (0.2.6.14)
 
 **No root/shell, manually generated PKCS12 files, custom environment variables,

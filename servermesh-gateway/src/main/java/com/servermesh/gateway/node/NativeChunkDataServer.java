@@ -7,6 +7,7 @@ import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotBinaryCodec;
 import com.servermesh.common.world.NativeChunkDataProtocol;
 import com.servermesh.common.security.MeshTls;
+import com.servermesh.gateway.security.GatewayMeshSecurity;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -39,7 +40,12 @@ public final class NativeChunkDataServer implements AutoCloseable {
     private final AtomicLong requestIds = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
     private final AtomicLong receivedBytes = new AtomicLong();
+    private volatile GatewayMeshSecurity autoSecurity;
     private volatile boolean closed;
+
+    public void setAutoSecurity(GatewayMeshSecurity security) {
+        this.autoSecurity = security;
+    }
 
     public NativeChunkDataServer(String sharedSecret, Set<String> allowedShards, ObjectMapper mapper) {
         this(sharedSecret, allowedShards, mapper, false);
@@ -65,7 +71,9 @@ public final class NativeChunkDataServer implements AutoCloseable {
             DataInputStream input = new DataInputStream(source);
             DataOutputStream output = new DataOutputStream(socket.getOutputStream());
             shardId = NativeChunkDataProtocol.serverHandshake(input, output, sharedSecret);
-            MeshTls.requireShard(socket, shardId);
+            GatewayMeshSecurity security = autoSecurity;
+            if (security != null) security.requireAuthorized(socket, shardId);
+            else MeshTls.requireShard(socket, shardId);
             if (!allowedShards.contains(shardId)) {
                 throw new IOException("native chunk connection for unconfigured shard " + shardId);
             }

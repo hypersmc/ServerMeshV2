@@ -179,6 +179,19 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## Gateway configuration v2 — grouped, compact and backward compatible
+
+The recommended [`configs/gateway.json`](configs/gateway.json) now uses
+`formatVersion: 2` and **63 clearly grouped options** instead of 289 flat
+settings. The full previous example is preserved in
+[`configs/gateway.full-reference.json`](configs/gateway.full-reference.json).
+Existing flat Gateway configs still load unchanged, and the startup audit
+creates a private `gateway.json.organized.json` proposal for review rather
+than overwriting real ports, world identities, credentials or shards.
+
+See [`docs/GATEWAY_CONFIG_V2_0_2_6_13.md`](docs/GATEWAY_CONFIG_V2_0_2_6_13.md)
+for section names and safe Pterodactyl migration steps.
+
 ## Strict mesh TCP and mTLS (0.2.6.13)
 
 **Breaking transport migration:** Gateway and all Paper adapters must upgrade

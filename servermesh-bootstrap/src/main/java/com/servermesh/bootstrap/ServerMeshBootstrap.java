@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.world.BootstrapProfileProtocol;
 import com.servermesh.common.security.MeshTls;
+import com.servermesh.common.security.MeshAutoNodeSecurity;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -91,6 +92,16 @@ public final class ServerMeshBootstrap {
         }
         String secret = System.getenv(SECRET_ENV);
         BootstrapProfileProtocol.validateSecret(secret);
+
+        // A new Paper container cannot start the plugin before the world is
+        // generated. Bootstrap therefore shares its automatic enrollment store
+        // with that plugin and prepares mTLS before fetching world metadata.
+        if (!MeshTls.manualEnvironmentPresent()) {
+            String token = MeshAutoNodeSecurity.enrollmentTokenFromPaperYaml(paperConfig);
+            var identity = MeshAutoNodeSecurity.prepare(
+                    paperConfig.getParent(), host, gatewayPort, shardId, token);
+            MeshTls.installAuto(identity, false);
+        }
 
         byte[] bytes;
         try (Socket socket = MeshTls.connect(host, gatewayPort)) {

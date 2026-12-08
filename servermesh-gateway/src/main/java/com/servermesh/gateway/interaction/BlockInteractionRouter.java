@@ -20,6 +20,7 @@ import com.servermesh.common.workstation.WorkstationActionResponse;
 import com.servermesh.common.workstation.WorkstationDataCodec;
 import com.servermesh.common.workstation.WorkstationSnapshot;
 import com.servermesh.gateway.block.BlockEntityStore;
+import com.servermesh.gateway.block.PaperLiveBlockBridge;
 import com.servermesh.gateway.chunk.ChunkSnapshotApplier;
 import com.servermesh.gateway.config.GatewayConfig;
 import com.servermesh.gateway.inventory.AnimatedContainerInventory;
@@ -141,6 +142,11 @@ public final class BlockInteractionRouter implements AutoCloseable {
     private final GatewayDimensionInstances dimensionInstances;
     private final BlockEntityStore blockEntityStore;
     private PlayerRespawnResolver playerRespawnResolver;
+    private volatile PaperLiveBlockBridge doorInteractionBridge;
+
+    public void setDoorInteractionBridge(PaperLiveBlockBridge doorBridge) {
+        this.doorInteractionBridge = doorBridge;
+    }
     private volatile java.util.function.Function<UUID, String> paperInventoryShard = id -> null;
 
     public void setPaperInventoryShardResolver(java.util.function.Function<UUID, String> resolver) {
@@ -408,11 +414,18 @@ public final class BlockInteractionRouter implements AutoCloseable {
     }
 
     private void handlePlacementPacket(Player player, ClientPlayerBlockPlacementPacket packet) {
-        acknowledge(player, packet.sequence());
-
         BlockVec clickedPosition = packet.blockPosition().asBlockVec();
         Block clickedBlock = instanceFor(player).getBlock(clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ(), Condition.NONE);
+        boolean deferDoorAck = !player.isSneaking() && clickedBlock != null
+                && clickedBlock.key().asString().endsWith("_door")
+                && !clickedBlock.key().asString().endsWith("_trapdoor");
+        // A door use is client-predicted: acknowledging BEFORE sending Paper's
+        // final state can revert OPEN -> CLOSED -> OPEN. Keep the sequence
+        // outstanding until the authoritative paired door states arrive.
+        if (!deferDoorAck) acknowledge(player, packet.sequence());
         if (handleThroughPortalPlacementPacket(player, packet, clickedPosition)) {
+            // Through-portal interactions use a different preview pipeline.
+            if (deferDoorAck) acknowledge(player, packet.sequence());
             return;
         }
         if (!player.isSneaking() && isBedBlock(clickedBlock)) {
@@ -457,11 +470,13 @@ public final class BlockInteractionRouter implements AutoCloseable {
             if (!isWithinInteractionReach(player, clickedPosition)) {
                 resendCurrentBlock(player, clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ());
                 sendActionBar(player, Component.text("Mesh block interact denied: too far away"));
+                if (deferDoorAck) acknowledge(player, packet.sequence());
                 return;
             }
             if (packet.hand() == PlayerHand.OFF) {
                 // For doors/levers/buttons the vanilla client commonly sends an off-hand use after
                 // the main-hand use. Paper would toggle the block twice if both were routed.
+                if (deferDoorAck) acknowledge(player, packet.sequence());
                 return;
             }
             BlockVec canonicalInteractPosition = canonicalInteractPosition(clickedPosition, clickedBlock);
@@ -469,6 +484,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 // The same physical click may be represented by INTERACT/INTERACT_AT-style packets,
                 // a top-half and lower-half door click, or a delayed off-hand packet. Only route one
                 // semantic interaction to the owning shard.
+                if (deferDoorAck) acknowledge(player, packet.sequence());
                 return;
             }
             routeMutation(
@@ -485,7 +501,8 @@ public final class BlockInteractionRouter implements AutoCloseable {
                     packet.cursorPositionY(),
                     packet.cursorPositionZ(),
                     packet.insideBlock(),
-                    false
+                    false,
+                    deferDoorAck
             );
             return;
         }
@@ -3761,6 +3778,19 @@ public final class BlockInteractionRouter implements AutoCloseable {
         routeMutation(player, action, blockX, y, blockZ, block, clientSequence, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock, optimisticClientMutation, false, null);
     }
 
+    /** Special door interactions defer ACK until the authoritative paired block state has been sent. */
+    private void routeMutation(Player player, String action, int blockX, int y, int blockZ,
+                               String block, int clientSequence, String blockFace, float playerYaw,
+                               float cursorX, float cursorY, float cursorZ, boolean insideBlock,
+                               boolean optimisticClientMutation, boolean deferDoorAck) {
+        String dimension = playerDimensions.dimension(player);
+        ShardRoute owner = directory.ownerForBlock(dimension, blockX, blockZ);
+        routeMutation(player, dimension, owner, action, blockX, y, blockZ, block,
+                clientSequence, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock,
+                optimisticClientMutation, false, null, new BlockVec(blockX, y, blockZ),
+                false, deferDoorAck);
+    }
+
     private void routeMutation(Player player, String action, int blockX, int y, int blockZ, String block, int clientSequence, String blockFace, float playerYaw, float cursorX, float cursorY, float cursorZ, boolean insideBlock, boolean optimisticClientMutation, PlayerHand placementHand) {
         routeMutation(player, action, blockX, y, blockZ, block, clientSequence, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock, optimisticClientMutation, false, placementHand);
     }
@@ -3793,11 +3823,39 @@ public final class BlockInteractionRouter implements AutoCloseable {
                                PlayerHand placementHand,
                                BlockVec localRefreshPosition,
                                boolean throughPortal) {
+        routeMutation(player, dimension, owner, action, blockX, y, blockZ, block,
+                clientSequence, blockFace, playerYaw, cursorX, cursorY, cursorZ, insideBlock,
+                optimisticClientMutation, dropItems, placementHand, localRefreshPosition,
+                throughPortal, false);
+    }
+
+    private void routeMutation(Player player,
+                               String dimension,
+                               ShardRoute owner,
+                               String action,
+                               int blockX,
+                               int y,
+                               int blockZ,
+                               String block,
+                               int clientSequence,
+                               String blockFace,
+                               float playerYaw,
+                               float cursorX,
+                               float cursorY,
+                               float cursorZ,
+                               boolean insideBlock,
+                               boolean optimisticClientMutation,
+                               boolean dropItems,
+                               PlayerHand placementHand,
+                               BlockVec localRefreshPosition,
+                               boolean throughPortal,
+                               boolean deferDoorAck) {
         if (healthMonitor.isUnavailable(owner.shardId())) {
             sendActionBar(player, Component.text("Mesh block action denied: shard " + owner.shardId() + " is " + healthMonitor.stateName(owner.shardId())));
             if (localRefreshPosition != null) {
                 resendCurrentBlock(player, localRefreshPosition.blockX(), localRefreshPosition.blockY(), localRefreshPosition.blockZ());
             }
+            if (deferDoorAck) completeFailedDoorPrediction(player, localRefreshPosition, clientSequence);
             return;
         }
 
@@ -3838,8 +3896,21 @@ public final class BlockInteractionRouter implements AutoCloseable {
                             applyLocalAndSend(player, localRefreshPosition.blockX(), localRefreshPosition.blockY(), localRefreshPosition.blockZ(), before);
                         }
                     }
+                    if (deferDoorAck) completeFailedDoorPrediction(player, localRefreshPosition, clientSequence);
                     sendActionBar(player, Component.text("Mesh block action rejected by " + owner.shardId() + ": " + response.message()));
                     return;
+                }
+                if (deferDoorAck) {
+                    PaperLiveBlockBridge bridge = doorInteractionBridge;
+                    boolean reconciled = bridge != null && bridge.reconcileDoorInteraction(
+                            owner.shardId(), dimension, blockX, y, blockZ,
+                            response.authoritativeBlocks(), player,
+                            () -> acknowledge(player, clientSequence));
+                    if (!reconciled) {
+                        System.err.printf("[gateway] door prediction missing authoritative pair player=%s shard=%s at %s %d,%d,%d; falling back to current world%n",
+                                player.getUsername(), owner.shardId(), dimension, blockX, y, blockZ);
+                        completeFailedDoorPrediction(player, localRefreshPosition, clientSequence);
+                    }
                 }
                 if (BlockMutationRequest.PLACE.equals(action)) {
                     if (!request.paperInventoryAuthority()) {
@@ -3867,8 +3938,24 @@ public final class BlockInteractionRouter implements AutoCloseable {
                         applyLocalAndSend(player, localRefreshPosition.blockX(), localRefreshPosition.blockY(), localRefreshPosition.blockZ(), before);
                     }
                 }
+                if (deferDoorAck) completeFailedDoorPrediction(player, localRefreshPosition, clientSequence);
                 sendActionBar(player, Component.text("Mesh block action failed: " + owner.shardId()));
             }
+        });
+    }
+
+    private void completeFailedDoorPrediction(Player player, BlockVec canonicalDoor, int clientSequence) {
+        if (canonicalDoor == null || player == null) return;
+        instanceFor(player).scheduleNextTick(inst -> {
+            if (!player.isOnline()) return;
+            // Keep both halves coherent even when Paper rejects or times out.
+            for (int dy = 0; dy <= 1; dy++) {
+                int y = canonicalDoor.blockY() + dy;
+                Block current = inst.getBlock(canonicalDoor.blockX(), y, canonicalDoor.blockZ(), Condition.NONE);
+                player.sendPacket(new BlockChangePacket(
+                        new BlockVec(canonicalDoor.blockX(), y, canonicalDoor.blockZ()), current));
+            }
+            acknowledge(player, clientSequence);
         });
     }
 

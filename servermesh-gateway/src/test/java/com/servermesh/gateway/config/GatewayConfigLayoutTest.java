@@ -77,7 +77,7 @@ class GatewayConfigLayoutTest {
                 {
                     "listenPort": 25588,
                     "persistentTransportHost": "10.0.200.5",
-                    "shards": [{"shardId":"east", "endpoint":"http://127.0.0.1:25712"}]
+                    "shards": [{"shardId":"east", "endpoint":"http://127.0.0.1:25712", "bounds":{"minX":0,"maxX":100,"minZ":0,"maxZ":100}}]
                 }
                 """);
         assertFalse(GatewayConfigLayout.isGrouped(original));

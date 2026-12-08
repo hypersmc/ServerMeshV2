@@ -220,6 +220,7 @@ public final class MeshGatewayServer {
         OfflineGuardrails offlineGuardrails = new OfflineGuardrails(authorityRouter, entityStreamManager, playerVisibilityManager);
         PaperLiveBlockBridge paperLiveBlockBridge = new PaperLiveBlockBridge(config, directory, healthMonitor, meshInstances, MAPPER, blockEntityStore);
         paperLiveBlockBridge.setShardClient(shardClient);
+        blockInteractionRouter.setDoorInteractionBridge(paperLiveBlockBridge);
         if (persistentTransport != null) {
             persistentTransport.setPushHandler((shardId, operation, payload) -> {
                 paperLiveBlockBridge.handlePush(shardId, operation, payload);

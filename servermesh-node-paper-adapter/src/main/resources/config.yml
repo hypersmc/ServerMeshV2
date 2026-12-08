@@ -86,9 +86,19 @@ beaconWorkstationDebug: false
 # Verbose crafter disabled_slots block-data persistence logging. Enable only while debugging crafters.
 crafterBlockDataDebug: false
 
-# REQUIRED persistent mTLS ServerMesh control, world health, gameplay mutations
-# and query transport. HTTP is not started. Mount PKCS12 identity/trust stores
-# and provide SERVERMESH_TLS_* environment variables to Paper.
+# Automatic TLS 1.3 client enrollment for hosts without shell/root access:
+# 1. Start Gateway AFTER configuring its shard routes; it creates per-shard
+#    tokens in its servermesh-security/enrollment-tokens.json.
+# 2. Paste only THIS shard's token here and restart Paper.
+# 3. Paper generates its private key in plugins/ServerMeshPaperAdapter/mesh-security/
+#    and automatically obtains/renews its signed certificate. No environment vars.
+# Never give one shard another shard's token; never commit live tokens.
+meshSecurity:
+  enrollmentToken: ""
+
+# REQUIRED persistent mutually authenticated TCP transport.
+# HTTP is not started. Advanced hosting operators can still provide their
+# own SERVERMESH_TLS_* variables to override automatic certificates.
 persistentTransport:
   enabled: true
   gatewayHost: 127.0.0.1

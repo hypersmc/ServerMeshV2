@@ -21,7 +21,9 @@ import java.util.Set;
  * No changes are ever written to the configuration that the server reads.
  */
 public final class GatewayConfigMigration {
-    public record Audit(List<String> missing, List<String> unknown, Path preview, boolean previewExists) {
+    public record Audit(List<String> missing, List<String> unknown,
+                        Path preview, boolean previewExists,
+                        Path organizedPreview, boolean organizedPreviewExists) {
         public Audit {
             missing = List.copyOf(missing);
             unknown = List.copyOf(unknown);
@@ -35,26 +37,49 @@ public final class GatewayConfigMigration {
         if (!(raw instanceof ObjectNode existing)) {
             throw new IOException("gateway.json must contain a JSON object");
         }
+        Path preview = Path.of(source.toString() + ".migrated.json");
+        Path organized = Path.of(source.toString() + ".organized.json");
+        // Organized v2 config intentionally omits most Java defaults. Don't
+        // flood its logs with hundreds of "missing" keys or rewrite it.
+        if (GatewayConfigLayout.isGrouped(existing)) {
+            GatewayConfigLayout.flatten(mapper, existing);
+            return new Audit(List.of(), List.of(), preview, Files.exists(preview),
+                    organized, Files.exists(organized));
+        }
         ObjectNode defaults = mapper.valueToTree(new GatewayConfig());
         ObjectNode proposal = existing.deepCopy();
         List<String> missing = new ArrayList<>();
         List<String> unknown = new ArrayList<>();
         compareAndMerge(defaults, proposal, "", missing, unknown);
 
-        Path preview = Path.of(source.toString() + ".migrated.json");
         boolean previewExists = Files.exists(preview);
         if (!missing.isEmpty() && !previewExists) {
-            // The preview contains a copy of private addresses and transport
-            // secrets. Create it owner-only on POSIX filesystems.
-            if (Files.getFileStore(source).supportsFileAttributeView("posix")) {
-                Files.createFile(preview, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            } else {
-                Files.createFile(preview);
-            }
+            privateCreate(source, preview);
             mapper.writerWithDefaultPrettyPrinter().writeValue(preview.toFile(), proposal);
             previewExists = true;
         }
-        return new Audit(missing, unknown, preview, previewExists);
+        // Never organize unknown settings: the operator must review them
+        // before any normalization to avoid hiding legacy custom options.
+        boolean organizedExists = Files.exists(organized);
+        if (unknown.isEmpty() && !organizedExists) {
+            privateCreate(source, organized);
+            mapper.writerWithDefaultPrettyPrinter().writeValue(
+                    organized.toFile(), GatewayConfigLayout.organize(mapper, existing));
+            organizedExists = true;
+        }
+        return new Audit(missing, unknown, preview, previewExists,
+                organized, organizedExists);
+    }
+
+    private static void privateCreate(Path source, Path destination) throws IOException {
+        // Previews contain real private endpoints and potentially transport
+        // credentials: never create them world-readable.
+        if (Files.getFileStore(source).supportsFileAttributeView("posix")) {
+            Files.createFile(destination, PosixFilePermissions.asFileAttribute(
+                    PosixFilePermissions.fromString("rw-------")));
+        } else {
+            Files.createFile(destination);
+        }
     }
 
     private static void compareAndMerge(ObjectNode defaults, ObjectNode existing,

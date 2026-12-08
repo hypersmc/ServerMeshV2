@@ -533,7 +533,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
         }
 
         String placementKey = placementBlock == null ? "minecraft:air" : placementBlock.materialKey();
-        boolean complexPaperPlacement = paperOwnsInventory || isComplexPaperPlacement(placementKey);
+        boolean complexPaperPlacement = isComplexPaperPlacement(placementKey);
         if (complexPaperPlacement) {
             // The vanilla client may locally predict only the lower/default block for complex
             // placeables such as doors. Clear the predicted blocks immediately and let the Paper
@@ -556,7 +556,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 packet.cursorPositionY(),
                 packet.cursorPositionZ(),
                 packet.insideBlock(),
-                !complexPaperPlacement,
+                !complexPaperPlacement && !paperOwnsInventory,
                 packet.hand()
         );
     }

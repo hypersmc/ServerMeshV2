@@ -53,6 +53,10 @@ public final class PaperLiveBlockBridge {
 
     /** Door halves must be applied together; otherwise the client can render a split open/closed door. */
     private final Map<DoorKey, DoorGroup> pendingDoorDeltas = new ConcurrentHashMap<>();
+    // A reply carries Paper's final versioned door halves. Any older queued
+    // push must not undo those states after the client's prediction is ACKed.
+    private final Map<DoorKey, DoorFence> confirmedDoorDeltas = new ConcurrentHashMap<>();
+    private static final long DOOR_RECONCILIATION_FENCE_MILLIS = 5000L;
     private final Map<String, Long> suppressedDeltaLogTimes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService doorCoalescer = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "servermesh-door-delta-coalescer");
@@ -340,7 +344,70 @@ public final class PaperLiveBlockBridge {
     }
 
 
+    /**
+     * Resolve a client's predicted door toggle using the actual final Paper
+     * states. Update both halves and send the resulting block changes BEFORE
+     * acknowledging that particular client prediction sequence.
+     *
+     * Called on the async RPC completion thread. The world update and ACK
+     * execute together on the next Minestom instance tick.
+     */
+    public boolean reconcileDoorInteraction(String shardId, String dimension,
+                                            int x, int lowerY, int z,
+                                            List<BlockDelta> authoritative,
+                                            Player player, Runnable acknowledgeAfterBlocks) {
+        Optional<List<BlockDelta>> verified = DoorDeltaReconciler.validate(
+                shardId, dimension, x, lowerY, z, authoritative);
+        if (verified.isEmpty()) return false;
+        List<BlockDelta> states = verified.get();
+        DoorKey key = new DoorKey(shardId, states.getFirst().dimension(), x, lowerY, z);
+        long version = states.stream().mapToLong(BlockDelta::sequence).max().orElse(0L);
+        long now = System.currentTimeMillis();
+
+        // Prevent an older delayed/coalesced BLOCK_DELTA push from undoing
+        // the authoritative result after the local client has been ACKed.
+        confirmedDoorDeltas.merge(key, new DoorFence(version,
+                        now + DOOR_RECONCILIATION_FENCE_MILLIS),
+                (oldFence, newFence) -> oldFence.sequence() > newFence.sequence()
+                        && oldFence.expiresAtMillis() >= now ? oldFence : newFence);
+        pendingDoorDeltas.remove(key);
+        if (confirmedDoorDeltas.size() > 4096) {
+            confirmedDoorDeltas.entrySet().removeIf(entry ->
+                    entry.getValue().expiresAtMillis() < now);
+        }
+
+        instances.instance(dimension).scheduleNextTick(inst -> {
+            DoorFence newer = confirmedDoorDeltas.get(key);
+            if (newer == null || newer.sequence() <= version
+                    || newer.expiresAtMillis() < System.currentTimeMillis()) {
+                List<AppliedBlock> finalStates = new ArrayList<>(2);
+                for (BlockDelta delta : states) {
+                    Block block = ChunkSnapshotApplier.block(delta.block());
+                    finalStates.add(new AppliedBlock(delta, block));
+                    inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), block);
+                }
+                // Both halves now exist in the Gateway instance; notify
+                // watchers before clearing the initiating client's prediction.
+                for (AppliedBlock update : finalStates) {
+                    sendDirectBlockUpdate(update.delta(), update.block());
+                }
+            }
+            if (acknowledgeAfterBlocks != null && player != null && player.isOnline()) {
+                acknowledgeAfterBlocks.run();
+            }
+        });
+        return true;
+    }
+
+    private boolean staleConfirmedDoorDelta(BlockDelta delta) {
+        if (!isDoorBlock(delta.block())) return false;
+        DoorFence confirmed = confirmedDoorDeltas.get(DoorKey.from(delta));
+        return confirmed != null && confirmed.expiresAtMillis() >= System.currentTimeMillis()
+                && delta.sequence() <= confirmed.sequence();
+    }
+
     private void queueDoorDelta(BlockDelta delta) {
+        if (staleConfirmedDoorDelta(delta)) return;
         DoorKey key = DoorKey.from(delta);
         DoorGroup group = pendingDoorDeltas.computeIfAbsent(key, ignored -> new DoorGroup());
         synchronized (group) {
@@ -382,11 +449,13 @@ public final class PaperLiveBlockBridge {
             return;
         }
         instances.instance(appliedBlocks.getFirst().delta().dimension()).scheduleNextTick(inst -> {
-            for (AppliedBlock applied : appliedBlocks) {
+            List<AppliedBlock> safeBlocks = appliedBlocks.stream()
+                    .filter(applied -> !staleConfirmedDoorDelta(applied.delta())).toList();
+            for (AppliedBlock applied : safeBlocks) {
                 BlockDelta delta = applied.delta();
                 inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), applied.block());
             }
-            for (AppliedBlock applied : appliedBlocks) {
+            for (AppliedBlock applied : safeBlocks) {
                 sendDirectBlockUpdate(applied.delta(), applied.block());
             }
         });
@@ -422,6 +491,8 @@ public final class PaperLiveBlockBridge {
         String lower = block.toLowerCase();
         return lower.contains("half=upper") || lower.contains("half=top");
     }
+
+    private record DoorFence(long sequence, long expiresAtMillis) {}
 
     private record AppliedBlock(BlockDelta delta, Block block) {}
 

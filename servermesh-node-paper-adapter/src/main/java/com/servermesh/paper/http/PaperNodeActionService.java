@@ -78,9 +78,9 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 /**
- * HTTP and persistent-transport action facade for the Paper adapter node API.
+ * Transport-neutral action facade for the authenticated TCP Paper adapter node API.
  */
-public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Actions {
+public final class PaperNodeActionService implements PaperNodeActions {
     private volatile WorldIdentity worldIdentity;
     private final ObjectMapper mapper;
     private final Supplier<PaperNodeConfig> configSupplier;

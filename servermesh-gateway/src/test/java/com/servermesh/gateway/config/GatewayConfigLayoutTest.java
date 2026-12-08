@@ -59,6 +59,19 @@ class GatewayConfigLayoutTest {
     }
 
     @Test
+    void generatedFreshStarterIsCompactButEffectiveDefaultsDoNotChange() throws Exception {
+        GatewayConfig defaults = new GatewayConfig();
+        ObjectNode starter = GatewayConfigLayout.starter(MAPPER, defaults);
+        ObjectNode plain = GatewayConfigLayout.flatten(MAPPER, starter);
+        assertTrue(plain.size() < 60, "starter should be easy to configure");
+        assertEquals(2, starter.path("formatVersion").asInt());
+        assertTrue(starter.path("transport").has("nativeChunkTransportSharedSecret"));
+        assertTrue(starter.path("routing").has("shards"));
+        assertEquals(MAPPER.valueToTree(defaults),
+                MAPPER.valueToTree(MAPPER.treeToValue(plain, GatewayConfig.class)));
+    }
+
+    @Test
     void existingFlatConfigRemainsSupportedWithoutChanges() throws Exception {
         ObjectNode original = (ObjectNode) MAPPER.readTree("""
                 {

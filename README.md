@@ -179,6 +179,21 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## 0.2.6.16 — no second native chunk secret in automatic mTLS mode
+
+In automatic certificate mode, leave both Gateway's
+`transport.nativeChunkTransportSharedSecret` and Paper's
+`nativeChunkTransport.sharedSecret` empty. Native binary TCP now
+uses the already-configured **per-shard enrollment token** as its independent
+HMAC key, after the Gateway verifies that shard's current mTLS identity.
+A global explicit 32+ character shared secret remains supported, and
+is still required for manually managed TLS certificates.
+
+The two shard token values in Gateway's
+`servermesh-security/enrollment-tokens.json` must be copied separately
+to their corresponding Paper `meshSecurity.enrollmentToken` fields.
+No new token or second password is needed for binary chunks.
+
 ## 0.2.6.15 — shaded JAR signature hotfix
 
 The Bouncy Castle certificate libraries included signed JAR metadata that

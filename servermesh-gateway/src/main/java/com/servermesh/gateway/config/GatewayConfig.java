@@ -36,6 +36,9 @@ public final class GatewayConfig {
     /** Strict internal mTLS request/reply; HTTP fallback is no longer supported. */
     public String nodeTransport = "tcp-only";
 
+    /** Automatically provision container-local CA and shard enrollment tokens, no host access. */
+    public boolean autoMeshCertificates = true;
+
     /** Experimental v1 native TCP binary chunk transfers over a dedicated data socket on port 25700. */
     public boolean chunkSnapshotBinaryTransportEnabled = true;
 

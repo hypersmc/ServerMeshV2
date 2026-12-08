@@ -6,6 +6,8 @@ import com.servermesh.common.node.MeshNodeStatus;
 import com.servermesh.common.world.NativeChunkDataProtocol;
 import com.servermesh.common.world.BootstrapProfileProtocol;
 import com.servermesh.common.security.MeshTls;
+import com.servermesh.common.security.MeshEnrollmentProtocol;
+import com.servermesh.gateway.security.GatewayMeshSecurity;
 import com.servermesh.gateway.provision.GatewayBootstrapProfiles;
 
 import java.io.BufferedReader;
@@ -89,6 +91,7 @@ public final class PersistentTransportServer implements AutoCloseable {
     private volatile PushHandler pushHandler;
     private volatile NativeChunkDataServer nativeChunks;
     private volatile GatewayBootstrapProfiles bootstrapProfiles;
+    private volatile GatewayMeshSecurity autoSecurity;
     private volatile boolean running;
     private ServerSocket serverSocket;
 
@@ -105,6 +108,10 @@ public final class PersistentTransportServer implements AutoCloseable {
 
     public void setBootstrapProfiles(GatewayBootstrapProfiles bootstrapProfiles) {
         this.bootstrapProfiles = bootstrapProfiles;
+    }
+
+    public void setAutoSecurity(GatewayMeshSecurity autoSecurity) {
+        this.autoSecurity = autoSecurity;
     }
 
     public void setPushHandler(PushHandler pushHandler) {
@@ -190,6 +197,19 @@ public final class PersistentTransportServer implements AutoCloseable {
                 return;
             }
             int prefix = java.nio.ByteBuffer.wrap(signature).getInt();
+            if (prefix == MeshEnrollmentProtocol.MAGIC) {
+                GatewayMeshSecurity security = autoSecurity;
+                if (security == null) throw new IOException("automatic mesh enrollment disabled");
+                try (socket) {
+                    socket.setSoTimeout(8000);
+                    String shard = MeshEnrollmentProtocol.serve(ssl,
+                            security::tokenFor, security::issue);
+                    System.out.printf("[gateway] authenticated automatic mTLS enrollment shard=%s%n", shard);
+                } catch (Exception e) {
+                    throw new IOException("mesh enrollment failed: " + e.getMessage(), e);
+                }
+                return;
+            }
             if (prefix == NativeChunkDataProtocol.MAGIC) {
                 NativeChunkDataServer nativeServer = nativeChunks;
                 if (nativeServer == null) {
@@ -252,7 +272,9 @@ public final class PersistentTransportServer implements AutoCloseable {
                     if (shardId == null || shardId.isBlank()) {
                         throw new IOException("HELLO missing shardId");
                     }
-                    MeshTls.requireShard(socket, shardId);
+                    GatewayMeshSecurity security = autoSecurity;
+                    if (security != null) security.requireAuthorized(socket, shardId);
+                    else MeshTls.requireShard(socket, shardId);
                     Session next = new Session(shardId, socket, writer);
                     Session previous = sessions.put(shardId, next);
                     if (previous != null && previous != next) {

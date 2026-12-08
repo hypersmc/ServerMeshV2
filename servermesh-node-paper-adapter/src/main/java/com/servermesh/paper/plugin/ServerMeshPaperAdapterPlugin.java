@@ -7,6 +7,7 @@ import com.servermesh.common.world.ChunkKey;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.nodeapi.transport.PersistentNodeStatusClient;
 import com.servermesh.common.security.MeshTls;
+import com.servermesh.common.security.MeshAutoNodeSecurity;
 import com.servermesh.paper.backend.BackendPlayerSessionService;
 import com.servermesh.paper.block.BlockMutationService;
 import com.servermesh.paper.blockdata.PaperBlockDataCommandDispatcher;
@@ -83,10 +84,20 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
             return;
         }
         try {
-            MeshTls.context();
+            if (MeshTls.manualEnvironmentPresent()) {
+                MeshTls.context(); // advanced, externally managed certificates
+            } else {
+                String token = getConfig().getString("meshSecurity.enrollmentToken", "").trim();
+                var identity = MeshAutoNodeSecurity.prepare(getDataFolder().toPath(),
+                        config.gatewayTransportHost, config.gatewayTransportPort,
+                        config.shardId, token);
+                MeshTls.installAuto(identity, false);
+            }
         } catch (Exception e) {
-            getLogger().severe("ServerMesh mTLS is required; configure PKCS12 identity/trust stores: "
-                    + e.getMessage());
+            getLogger().severe("ServerMesh automatic mTLS setup failed: " + e.getMessage()
+                    + ". Copy this shard's enrollment token from Gateway's "
+                    + ".servermesh/security/enrollment-tokens.json to "
+                    + "meshSecurity.enrollmentToken and restart this Paper container.");
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }

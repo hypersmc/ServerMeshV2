@@ -686,7 +686,15 @@ public final class BlockMutationService {
 
         boolean handled = false;
 
-        if (data instanceof Openable openable) {
+        if (data instanceof Gate gate) {
+            // Vanilla changes the facing only when opening a closed gate
+            // from the opposite direction. Closing preserves the last facing.
+            gate.setFacing(FenceGateInteraction.facingAfterUse(gate.getFacing(),
+                    horizontalFaceFromYaw(request.playerYaw()), gate.isOpen()));
+            gate.setOpen(!gate.isOpen());
+            block.setBlockData(gate, false);
+            handled = true;
+        } else if (data instanceof Openable openable) {
             openable.setOpen(!openable.isOpen());
             // Avoid applying physics on simple open/close operations; the adapter publishes the
             // exact final block-data deltas itself. This prevents visible close/open flicker from

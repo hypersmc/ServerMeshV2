@@ -94,6 +94,15 @@ public final class BlockMutationService {
     public interface ChunkToucher { void touch(int chunkX, int chunkZ, String reason); }
     public interface ChunkDirtyMarker { void mark(int chunkX, int chunkZ); }
     public interface ChunkSnapshotMaker { ChunkSnapshot snapshot(int chunkX, int chunkZ); }
+
+    /**
+     * Ordinary block actions return a compact ACK. Live TCP block deltas update
+     * Gateway's authoritative view and invalidate its chunk cache. Only a
+     * through-portal preview explicitly requests a full chunk response.
+     */
+    private ChunkSnapshot mutationSnapshot(BlockMutationRequest request, int chunkX, int chunkZ) {
+        return request.includeSnapshot() ? chunkSnapshotMaker.snapshot(chunkX, chunkZ) : null;
+    }
     public interface BlockDeltaPublisher { void publish(int blockX, int y, int blockZ, String materialKey, String reason); }
     public interface BlockEntityDeltaPublisher { void publish(BlockEntityDelta delta); }
     public interface PositionMutationCallback { void remove(int x, int y, int z); }
@@ -169,7 +178,7 @@ public final class BlockMutationService {
             physicsResyncScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-break-physics-resync");
             nearbyItemDeltaScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-break-drops");
             return BlockMutationResponse.ok("Paper block break accepted by " + config().shardId,
-                    chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                    mutationSnapshot(request, chunkX, chunkZ));
         }
 
         if (BlockMutationRequest.PLACE.equals(request.action()) && isDoorMaterial(material)) {
@@ -191,7 +200,7 @@ public final class BlockMutationService {
         blockEntityDeltaScheduler.schedule(block, "mesh-mutation");
         physicsResyncScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-physics-resync");
         return BlockMutationResponse.ok("Paper block mutation accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ));
     }
 
 
@@ -385,7 +394,7 @@ public final class BlockMutationService {
         chunkDirtyMarker.mark(upperBlock.getChunk().getX(), upperBlock.getChunk().getZ());
         blockDeltaPublisher.publish(upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(), blockDataKey(upperBlock), "mesh-two-high-place-upper");
         blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-two-high-place-lower");
-        return BlockMutationResponse.ok("Paper two-block placement accepted by " + config().shardId, chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+        return BlockMutationResponse.ok("Paper two-block placement accepted by " + config().shardId, mutationSnapshot(request, chunkX, chunkZ));
     }
 
     private BlockMutationResponse placeBed(BlockMutationRequest request, World world, Material material, int chunkX, int chunkZ) {
@@ -420,7 +429,7 @@ public final class BlockMutationService {
         chunkDirtyMarker.mark(headBlock.getChunk().getX(), headBlock.getChunk().getZ());
         blockDeltaPublisher.publish(headBlock.getX(), headBlock.getY(), headBlock.getZ(), blockDataKey(headBlock), "mesh-bed-place-head");
         blockDeltaPublisher.publish(footBlock.getX(), footBlock.getY(), footBlock.getZ(), blockDataKey(footBlock), "mesh-bed-place-foot");
-        return BlockMutationResponse.ok("Paper bed placement accepted by " + config().shardId, chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+        return BlockMutationResponse.ok("Paper bed placement accepted by " + config().shardId, mutationSnapshot(request, chunkX, chunkZ));
     }
 
     private static boolean isReplaceablePaper(org.bukkit.block.Block block) {
@@ -478,7 +487,7 @@ public final class BlockMutationService {
         blockDeltaPublisher.publish(upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(), blockDataKey(upperBlock), "mesh-door-place-upper");
         blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-door-place-lower");
         return BlockMutationResponse.ok("Paper door placement accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ));
     }
 
     private static boolean isDoorMaterial(Material material) {
@@ -505,7 +514,7 @@ public final class BlockMutationService {
         org.bukkit.block.Block canonicalBlock = canonicalInteractionBlock(block, data);
         if (isDuplicateBlockInteraction(request.playerId(), request.action(), canonicalBlock)) {
             return BlockMutationResponse.ok("duplicate block interaction suppressed by " + config().shardId,
-                    chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                    mutationSnapshot(request, chunkX, chunkZ));
         }
 
         if (canonicalBlock != block) {
@@ -559,7 +568,7 @@ public final class BlockMutationService {
         blockDeltaPublisher.publish(request.blockX(), request.y(), request.blockZ(), blockDataKey(block), "mesh-block-interact");
         publishDoorOtherHalfIfNeeded(block, "mesh-door-interact-other-half");
         return BlockMutationResponse.ok("Paper block interaction accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ));
     }
 
 
@@ -613,7 +622,7 @@ public final class BlockMutationService {
         blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-door-interact-paired-lower");
 
         return BlockMutationResponse.ok("Paper door interaction accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ));
     }
 
     private boolean isDuplicateBlockInteraction(UUID playerId, String action, org.bukkit.block.Block block) {

@@ -179,6 +179,17 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## 0.2.6.18 — avoid door OPEN → CLOSED → OPEN prediction flicker
+
+A normal door-use packet now defers the client's block-prediction ACK until
+Paper returns both authoritative door states. Gateway validates and applies
+the two halves on one Minestom tick, sends the block corrections and only
+then acknowledges that client sequence. A short sequence fence prevents an
+older queued door push from undoing the result. The RPC contains **two
+compact block deltas**, not a full chunk. See
+[`docs/DOOR_PREDICTION_RECONCILIATION_0_2_6_18.md`](docs/DOOR_PREDICTION_RECONCILIATION_0_2_6_18.md).
+Keep PR #6 in draft pending live Minecraft confirmation.
+
 ## 0.2.6.16 — no second native chunk secret in automatic mTLS mode
 
 In automatic certificate mode, leave both Gateway's

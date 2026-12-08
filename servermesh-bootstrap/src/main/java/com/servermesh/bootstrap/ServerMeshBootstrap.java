@@ -3,6 +3,7 @@ package com.servermesh.bootstrap;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.world.BootstrapProfileProtocol;
+import com.servermesh.common.security.MeshTls;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -92,8 +93,7 @@ public final class ServerMeshBootstrap {
         BootstrapProfileProtocol.validateSecret(secret);
 
         byte[] bytes;
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(host, gatewayPort), 5000);
+        try (Socket socket = MeshTls.connect(host, gatewayPort)) {
             socket.setSoTimeout(5000);
             bytes = BootstrapProfileProtocol.fetch(socket, shardId, secret);
         }

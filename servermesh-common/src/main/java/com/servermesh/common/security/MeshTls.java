@@ -25,13 +25,28 @@ import java.util.Objects;
 /**
  * Mandatory TLS 1.3 mutually authenticated mesh transport.
  *
- * Requires PKCS12 identity and trust stores mounted into the container.
- * Passwords are environment variables (never Java arguments or repository configs).
- * Hostname/IP SAN verification is enabled on clients. The Gateway additionally
- * binds the shardId inside every protocol to the peer's SPIFFE URI SAN.
+ * Uses either an operator-supplied PKCS12 identity/trust environment or an
+ * auto-enrolled private CA identity stored in the container's writable volume.
+ * Manual identities verify DNS/IP SAN; generated identities verify the pinned
+ * CA and exact ServerMesh SPIFFE URI role. Application traffic stays mTLS.
  */
 public final class MeshTls {
     private static volatile SSLContext context;
+    private static volatile boolean autoMode;
+    private static volatile boolean enrollmentListener;
+
+    /** Install a persistent, pure-Java local identity before any mesh connections. */
+    public static synchronized void installAuto(SSLContext generated, boolean gatewayMayEnroll) {
+        context = Objects.requireNonNull(generated, "generated TLS context");
+        autoMode = true;
+        enrollmentListener = gatewayMayEnroll;
+    }
+
+    /** Explicit external PKCS12 environments retain legacy strict DNS/IP SAN validation. */
+    public static boolean manualEnvironmentPresent() {
+        return System.getenv("SERVERMESH_TLS_KEYSTORE") != null
+                && !System.getenv("SERVERMESH_TLS_KEYSTORE").isBlank();
+    }
     private static final String SHARD_PREFIX = "spiffe://servermesh/shard/";
     private static final String GATEWAY_URI = "spiffe://servermesh/gateway";
 
@@ -79,7 +94,10 @@ public final class MeshTls {
         SSLServerSocket server = (SSLServerSocket) factory.createServerSocket(
                 port, 128, java.net.InetAddress.getByName(host));
         server.setEnabledProtocols(new String[]{"TLSv1.3"});
-        server.setNeedClientAuth(true);
+        // Enrollment is restricted to a dedicated authenticated SMEN frame
+        // inside TLS; all normal mesh frames still require a client certificate.
+        if (enrollmentListener) server.setWantClientAuth(true);
+        else server.setNeedClientAuth(true);
         return server;
     }
 
@@ -100,7 +118,11 @@ public final class MeshTls {
             socket.setSoTimeout(5000);
             socket.setEnabledProtocols(new String[]{"TLSv1.3"});
             SSLParameters params = socket.getSSLParameters();
-            params.setEndpointIdentificationAlgorithm("HTTPS"); // match DNS/IP SAN to gatewayHost
+            // Automatic private-CA mode pins the private root and SPIFFE
+            // Gateway role; DNS/IP on dynamic container-host addresses is not
+            // an identity boundary. Manual external certificates retain HTTPS
+            // endpoint verification for compatibility.
+            if (!autoMode) params.setEndpointIdentificationAlgorithm("HTTPS");
             socket.setSSLParameters(params);
             socket.startHandshake();
             requireGateway(socket);

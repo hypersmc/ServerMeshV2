@@ -96,7 +96,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         } catch (Exception e) {
             getLogger().severe("ServerMesh automatic mTLS setup failed: " + e.getMessage()
                     + ". Copy this shard's enrollment token from Gateway's "
-                    + ".servermesh/security/enrollment-tokens.json to "
+                    + "servermesh-security/enrollment-tokens.json to "
                     + "meshSecurity.enrollmentToken and restart this Paper container.");
             Bukkit.getPluginManager().disablePlugin(this);
             return;

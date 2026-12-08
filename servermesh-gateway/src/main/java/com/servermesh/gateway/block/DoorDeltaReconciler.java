@@ -3,8 +3,6 @@ package com.servermesh.gateway.block;
 import com.servermesh.common.world.BlockDelta;
 import com.servermesh.common.world.MeshDimension;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -45,8 +43,14 @@ public final class DoorDeltaReconciler {
             }
         }
         if (upper == null || lower == null) return Optional.empty();
-        if (containsProperty(upper.block(), "open=true") != containsProperty(lower.block(), "open=true")
-                || containsProperty(upper.block(), "open=false") != containsProperty(lower.block(), "open=false")) {
+        boolean upperOpen = containsProperty(upper.block(), "open=true");
+        boolean lowerOpen = containsProperty(lower.block(), "open=true");
+        boolean upperClosed = containsProperty(upper.block(), "open=false");
+        boolean lowerClosed = containsProperty(lower.block(), "open=false");
+        // Both must explicitly describe the SAME physical door state. Do not
+        // clear client prediction using incomplete or internally mixed metadata.
+        if (upperOpen == upperClosed || lowerOpen == lowerClosed
+                || upperOpen != lowerOpen || upperClosed != lowerClosed) {
             return Optional.empty();
         }
         return Optional.of(List.of(upper, lower));

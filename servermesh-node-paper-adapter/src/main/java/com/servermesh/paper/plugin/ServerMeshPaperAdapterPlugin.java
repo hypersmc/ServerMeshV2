@@ -357,6 +357,19 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
             throw new IllegalArgumentException("native chunk TCP requires persistentTransport.enabled=true");
         }
         String secret = getConfig().getString("nativeChunkTransport.sharedSecret", "");
+        if (secret == null || secret.isBlank()) {
+            if (MeshTls.manualEnvironmentPresent()) {
+                throw new IllegalArgumentException("nativeChunkTransport.sharedSecret is required "
+                        + "when using externally managed mTLS certificates");
+            }
+            // Native chunks already run inside authenticated TLS, but retain
+            // their independent challenge HMAC. Auto-mode uses this shard's
+            // existing private enrollment token, so hosts need no second
+            // manually synchronized secret across multiple containers.
+            secret = getConfig().getString("meshSecurity.enrollmentToken", "").trim();
+            com.servermesh.common.security.MeshEnrollmentProtocol.validateToken(secret);
+            getLogger().info("Native chunk HMAC using this shard's automatic enrollment key");
+        }
         nativeChunkData = new NativeChunkDataClient(
                 config.shardId, config.gatewayTransportHost, config.gatewayTransportPort,
                 secret, MAPPER, new NativeChunkDataClient.SnapshotSupplier() {

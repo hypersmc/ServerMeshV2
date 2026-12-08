@@ -31,6 +31,14 @@ class GatewayMeshSecurityTest {
     @Test
     void autoEnrollmentCreatesLocalCaAndShardKeyWithoutHostCommands() throws Exception {
         GatewayMeshSecurity gateway = new GatewayMeshSecurity(temp, List.of(route("west")));
+        // Regression: this was the exact 0.2.6.15 startup failure after resetting
+        // gateway.json to its auto-mTLS defaults (empty sharedSecret).
+        try (com.servermesh.gateway.node.NativeChunkDataServer data =
+                     new com.servermesh.gateway.node.NativeChunkDataServer("",
+                             java.util.Set.of("west"), new com.fasterxml.jackson.databind.ObjectMapper(),
+                             false, gateway)) {
+            assertNotNull(data);
+        }
         assertNotNull(gateway.context());
         assertTrue(gateway.tokenFor("west").matches("[a-f0-9]{64}"));
         assertTrue(Files.isRegularFile(gateway.directory().resolve("ca-identity.p12")));

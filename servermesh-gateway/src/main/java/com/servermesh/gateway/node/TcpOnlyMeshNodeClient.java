@@ -245,10 +245,12 @@ public final class TcpOnlyMeshNodeClient implements MeshNodeClient {
 
     @Override
     public boolean health(ShardRoute shard, Duration timeout) {
+        // Health probe timeout is a caller wait budget, NOT a new heartbeat TTL.
+        // Paper typically sends STATUS every 500ms, so a 200ms safe-join
+        // probe must not treat a healthy connection as stale.
         return shard != null && control.hasSession(shard.shardId())
                 && statuses.isFresh(shard.shardId(),
-                        Math.max(100L, Math.min(config.persistentTransportHeartbeatTimeoutMillis,
-                                timeout == null ? config.persistentTransportHeartbeatTimeoutMillis : timeout.toMillis())));
+                        Math.max(500L, config.persistentTransportHeartbeatTimeoutMillis));
     }
 
     @Override public void close() {

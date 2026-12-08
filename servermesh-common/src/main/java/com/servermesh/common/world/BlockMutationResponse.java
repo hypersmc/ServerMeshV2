@@ -5,9 +5,9 @@ import java.util.List;
 /**
  * Compact authoritative response after a block mutation.
  *
- * Ordinary actions require only an ACK; a client-predicted door interaction
- * additionally includes the final two Paper block states so Gateway can
- * reconcile the prediction BEFORE acknowledging the client's sequence.
+ * Local predicted mutations include the final Paper block states (including
+ * both coordinates of paired structures), allowing Gateway to reconcile
+ * before acknowledging the client sequence. Legacy responses may omit them.
  */
 public record BlockMutationResponse(
         boolean ok,

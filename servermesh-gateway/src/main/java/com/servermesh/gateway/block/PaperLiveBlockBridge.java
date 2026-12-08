@@ -53,10 +53,7 @@ public final class PaperLiveBlockBridge {
 
     /** Door halves must be applied together; otherwise the client can render a split open/closed door. */
     private final Map<DoorKey, DoorGroup> pendingDoorDeltas = new ConcurrentHashMap<>();
-    // A reply carries Paper's final versioned door halves. Any older queued
-    // push must not undo those states after the client's prediction is ACKed.
-    private final Map<DoorKey, DoorFence> confirmedDoorDeltas = new ConcurrentHashMap<>();
-    private static final long DOOR_RECONCILIATION_FENCE_MILLIS = 5000L;
+    private final BlockVersionFence confirmedBlocks = new BlockVersionFence(65536, 15000L);
     private final Map<String, Long> suppressedDeltaLogTimes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService doorCoalescer = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "servermesh-door-delta-coalescer");
@@ -358,63 +355,75 @@ public final class PaperLiveBlockBridge {
                                             Player player, Runnable acknowledgeAfterBlocks) {
         Optional<List<BlockDelta>> verified = DoorDeltaReconciler.validate(
                 shardId, dimension, x, lowerY, z, authoritative);
+        return verified.isPresent() && reconcileMutation(shardId, dimension, x, lowerY, z,
+                verified.get(), player, acknowledgeAfterBlocks);
+    }
+
+    /** All local predicted mutations share the same bounded authority and ACK path. */
+    public boolean reconcileMutation(String shardId, String dimension, int x, int y, int z,
+                                     List<BlockDelta> authoritative, Player player, Runnable acknowledgeAfterBlocks) {
+        Optional<List<BlockDelta>> verified = MutationDeltaReconciler.validate(shardId, dimension, x, y, z, authoritative);
         if (verified.isEmpty()) return false;
-        List<BlockDelta> states = verified.get();
-        DoorKey key = new DoorKey(shardId, states.getFirst().dimension(), x, lowerY, z);
-        long version = states.stream().mapToLong(BlockDelta::sequence).max().orElse(0L);
-        long now = System.currentTimeMillis();
-
-        // Prevent an older delayed/coalesced BLOCK_DELTA push from undoing
-        // the authoritative result after the local client has been ACKed.
-        confirmedDoorDeltas.merge(key, new DoorFence(version,
-                        now + DOOR_RECONCILIATION_FENCE_MILLIS),
-                (oldFence, newFence) -> oldFence.sequence() > newFence.sequence()
-                        && oldFence.expiresAtMillis() >= now ? oldFence : newFence);
-        pendingDoorDeltas.remove(key);
-        if (confirmedDoorDeltas.size() > 4096) {
-            confirmedDoorDeltas.entrySet().removeIf(entry ->
-                    entry.getValue().expiresAtMillis() < now);
+        List<AppliedBlock> states = new ArrayList<>();
+        for (BlockDelta delta : verified.get()) {
+            Optional<ShardRoute> owner = directory.ownerForBlockIfInBounds(dimension, delta.blockX(), delta.blockZ());
+            if (owner.isEmpty() || !shardId.equals(owner.get().shardId())) return false;
+            Block block = ChunkSnapshotApplier.block(delta.block());
+            int propertyStart = delta.block().indexOf('[');
+            String key = propertyStart < 0 ? delta.block() : delta.block().substring(0, propertyStart);
+            if (!block.key().asString().equals(key)) return false;
+            states.add(new AppliedBlock(delta, block));
         }
-
-        instances.instance(dimension).scheduleNextTick(inst -> {
-            DoorFence newer = confirmedDoorDeltas.get(key);
-            if (newer == null || newer.sequence() <= version
-                    || newer.expiresAtMillis() < System.currentTimeMillis()) {
-                List<AppliedBlock> finalStates = new ArrayList<>(2);
-                for (BlockDelta delta : states) {
-                    Block block = ChunkSnapshotApplier.block(delta.block());
-                    finalStates.add(new AppliedBlock(delta, block));
-                    inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), block);
-                }
-                // Both halves now exist in the Gateway instance; notify
-                // watchers before clearing the initiating client's prediction.
-                for (AppliedBlock update : finalStates) {
-                    sendDirectBlockUpdate(update.delta(), update.block());
-                }
+        MeshNodeClient client = shardClient;
+        if (client != null) {
+            for (AppliedBlock state : states) {
+                BlockDelta delta = state.delta();
+                client.invalidateChunk(shardId, dimension, Math.floorDiv(delta.blockX(), 16),
+                        Math.floorDiv(delta.blockZ(), 16));
             }
-            if (acknowledgeAfterBlocks != null && player != null && player.isOnline()) {
-                acknowledgeAfterBlocks.run();
+        }
+        instances.instance(dimension).scheduleNextTick(inst -> {
+            try {
+                List<AppliedBlock> accepted = new ArrayList<>();
+                if (!healthMonitor.isUnavailable(shardId)) {
+                    for (AppliedBlock state : states) {
+                        BlockDelta delta = state.delta();
+                        if (!confirmedBlocks.accept(delta)) continue;
+                        inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), state.block());
+                        accepted.add(state);
+                    }
+                    for (AppliedBlock state : accepted) sendDirectBlockUpdate(state.delta(), state.block());
+                }
+            } finally {
+                // A newer live push may already have won. Resend the actual
+                // current state to the initiator even when the response was stale.
+                if (player != null && player.isOnline()) {
+                    try {
+                        if (instances.instance(dimension).getPlayers().contains(player)) {
+                            for (AppliedBlock state : states) {
+                                BlockDelta delta = state.delta();
+                                Block current = inst.getBlock(delta.blockX(), delta.y(), delta.blockZ(), Condition.NONE);
+                                player.sendPacket(new BlockChangePacket(new BlockVec(delta.blockX(), delta.y(), delta.blockZ()), current));
+                            }
+                        }
+                    } finally {
+                        if (acknowledgeAfterBlocks != null) acknowledgeAfterBlocks.run();
+                    }
+                }
             }
         });
         return true;
     }
 
-    private boolean staleConfirmedDoorDelta(BlockDelta delta) {
-        if (!isDoorBlock(delta.block())) return false;
-        DoorFence confirmed = confirmedDoorDeltas.get(DoorKey.from(delta));
-        return confirmed != null && confirmed.expiresAtMillis() >= System.currentTimeMillis()
-                && delta.sequence() <= confirmed.sequence();
-    }
-
     private void queueDoorDelta(BlockDelta delta) {
-        if (staleConfirmedDoorDelta(delta)) return;
+        if (confirmedBlocks.isStale(delta)) return;
         DoorKey key = DoorKey.from(delta);
         DoorGroup group = pendingDoorDeltas.computeIfAbsent(key, ignored -> new DoorGroup());
         synchronized (group) {
             if (isUpperDoorHalf(delta.block())) {
-                group.upper = delta;
+                if (group.upper == null || BlockVersionFence.newer(delta, group.upper)) group.upper = delta;
             } else {
-                group.lower = delta;
+                if (group.lower == null || BlockVersionFence.newer(delta, group.lower)) group.lower = delta;
             }
             if (!group.scheduled) {
                 group.scheduled = true;
@@ -450,7 +459,8 @@ public final class PaperLiveBlockBridge {
         }
         instances.instance(appliedBlocks.getFirst().delta().dimension()).scheduleNextTick(inst -> {
             List<AppliedBlock> safeBlocks = appliedBlocks.stream()
-                    .filter(applied -> !staleConfirmedDoorDelta(applied.delta())).toList();
+                    .filter(applied -> !healthMonitor.isUnavailable(applied.delta().shardId()))
+                    .filter(applied -> confirmedBlocks.accept(applied.delta())).toList();
             for (AppliedBlock applied : safeBlocks) {
                 BlockDelta delta = applied.delta();
                 inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), applied.block());
@@ -491,8 +501,6 @@ public final class PaperLiveBlockBridge {
         String lower = block.toLowerCase();
         return lower.contains("half=upper") || lower.contains("half=top");
     }
-
-    private record DoorFence(long sequence, long expiresAtMillis) {}
 
     private record AppliedBlock(BlockDelta delta, Block block) {}
 

@@ -179,6 +179,25 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## Strict mesh TCP and mTLS (0.2.6.13)
+
+**Breaking transport migration:** Gateway and all Paper adapters must upgrade
+together. HTTP-backed node API and HTTP fallback are disabled. All mesh
+control, block mutations, health, entity queries, chunks, deltas and
+world-profile/bootstrap traffic use authenticated **TLS 1.3 TCP** on the
+existing private Gateway transport port (default 25700). The public
+Minecraft listener remains vanilla TCP, and the private Gateway-to-Paper
+Minecraft player socket requires separate TLS tunneling to gain mTLS.
+
+Ordinary block mutations send compact acknowledgments instead of re-encoding
+entire chunks, and targeted cache invalidation follows authoritative Paper
+deltas. Configure PKCS12 client/server stores and exact shard identity SANs
+before upgrading; this build refuses plaintext peers or old HTTP configs.
+
+Read [`docs/TCP_ONLY_MTLS_0_2_6_13.md`](docs/TCP_ONLY_MTLS_0_2_6_13.md)
+for certificate generation, one-time Pterodactyl environment setup, rollout,
+rollback and limitations.
+
 ## Container Bootstrap (0.2.6.12)
 
 ServerMesh now ships a standalone `servermesh-bootstrap.jar` for Java 21+

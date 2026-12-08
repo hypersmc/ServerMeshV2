@@ -17,8 +17,6 @@ import com.servermesh.paper.config.PaperNodeConfig;
 import com.servermesh.paper.config.PaperConfigMigration;
 import com.servermesh.paper.entity.PaperEntityService;
 import com.servermesh.paper.event.PaperWorldEventListener;
-import com.servermesh.paper.http.PaperHttpRouteRegistrar;
-import com.servermesh.paper.http.PaperMeshHttpServer;
 import com.servermesh.paper.http.PaperNodeActionService;
 import com.servermesh.paper.transport.NativeChunkDataClient;
 import com.servermesh.paper.live.PaperLiveDeltaService;
@@ -35,7 +33,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
-import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,7 +52,6 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private PaperNodeConfig config;
-    private PaperMeshHttpServer http;
     private final AtomicLong blockEntityRevisionSequence = new AtomicLong();
 
     private final Map<Long, Long> simulationChunkTickets = new ConcurrentHashMap<>();
@@ -262,10 +258,6 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
             persistentTransport.close();
             persistentTransport = null;
         }
-        if (http != null) {
-            http.stop();
-            http = null;
-        }
     }
 
     @Override
@@ -382,12 +374,6 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
 
     private void reloadLocalConfig() {
         this.config = PaperNodeConfig.from(getConfig());
-    }
-
-    private void startHttpApi() throws Exception {
-        http = new PaperMeshHttpServer(new InetSocketAddress(config.host, config.controlPort), MAPPER);
-        new PaperHttpRouteRegistrar(http, nodeActions).register();
-        http.start();
     }
 
     private void startBackendPlayerTicketCleanup() {

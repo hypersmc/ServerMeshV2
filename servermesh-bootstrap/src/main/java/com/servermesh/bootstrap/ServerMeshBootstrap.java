@@ -91,6 +91,12 @@ public final class ServerMeshBootstrap {
             paperPort = port(specifiedPort, "--paper-port/SERVER_PORT");
         }
         String secret = System.getenv(SECRET_ENV);
+        if (secret == null || secret.isBlank()) {
+            // Hosted servers may not allow custom environment variables.
+            // When Gateway explicitly enrolled this shard for Bootstrap, the
+            // same per-shard private pairing token authenticates its profile.
+            secret = MeshAutoNodeSecurity.enrollmentTokenFromPaperYaml(paperConfig);
+        }
         BootstrapProfileProtocol.validateSecret(secret);
 
         // A new Paper container cannot start the plugin before the world is

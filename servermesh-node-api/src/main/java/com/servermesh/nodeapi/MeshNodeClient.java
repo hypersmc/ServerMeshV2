@@ -60,6 +60,11 @@ import java.time.Duration;
 public interface MeshNodeClient extends AutoCloseable {
     int invalidateShard(String shardId);
 
+    /** Optional targeted cache invalidation for Paper-originated live changes. */
+    default void invalidateChunk(String shardId, String dimension, int chunkX, int chunkZ) {
+        // Old adapters without caching need no action.
+    }
+
     ChunkSnapshot chunkSnapshot(ShardRoute shard, int chunkX, int chunkZ) throws IOException, InterruptedException;
 
     void prewarm(ShardRoute shard, PrewarmChunksRequest request);

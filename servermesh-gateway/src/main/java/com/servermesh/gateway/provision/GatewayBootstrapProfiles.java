@@ -26,6 +26,16 @@ public final class GatewayBootstrapProfiles {
     private final Map<String, String> secrets;
 
     public GatewayBootstrapProfiles(GatewayConfig config, ObjectMapper mapper) {
+        this(config, mapper, shardId -> null);
+    }
+
+    /**
+     * A blank key in bootstrap.shardSecrets may reuse the independently
+     * authenticated shard enrollment token in automatic-certificate mode.
+     * Only explicitly listed shards are exported or world-profile gated.
+     */
+    public GatewayBootstrapProfiles(GatewayConfig config, ObjectMapper mapper,
+                                    java.util.function.Function<String, String> tokenProvider) {
         WorldProfileSettings profile = Objects.requireNonNull(config.worldProfile, "worldProfile");
         if (profile.bootstrap == null || !profile.bootstrap.enabled) {
             throw new IllegalArgumentException("GatewayBootstrapProfiles requires worldProfile.bootstrap.enabled=true");
@@ -48,7 +58,11 @@ public final class GatewayBootstrapProfiles {
         Map<String, String> scopedSecrets = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : profile.bootstrap.shardSecrets.entrySet()) {
             String shard = entry.getKey();
-            BootstrapProfileProtocol.validateSecret(entry.getValue());
+            String secret = entry.getValue();
+            if ((secret == null || secret.isBlank()) && tokenProvider != null) {
+                secret = tokenProvider.apply(shard);
+            }
+            BootstrapProfileProtocol.validateSecret(secret);
             List<ShardRoute> routes = config.shards.stream()
                     .filter(route -> route.shardId().equals(shard)).toList();
             if (routes.size() != 1) {
@@ -96,7 +110,7 @@ public final class GatewayBootstrapProfiles {
                 throw new IllegalArgumentException("bootstrap profile too large for " + shard);
             }
             payloads.put(shard, bytes);
-            scopedSecrets.put(shard, entry.getValue());
+            scopedSecrets.put(shard, secret);
         }
         this.profiles = Map.copyOf(payloads);
         this.secrets = Map.copyOf(scopedSecrets);

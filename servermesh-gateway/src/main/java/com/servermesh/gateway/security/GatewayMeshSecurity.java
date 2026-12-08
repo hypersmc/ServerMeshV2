@@ -48,7 +48,7 @@ public final class GatewayMeshSecurity {
     private final SSLContext ssl;
 
     public GatewayMeshSecurity(Path configDirectory, List<ShardRoute> routes) throws Exception {
-        this.directory = configDirectory.resolve(".servermesh").resolve("security").toAbsolutePath().normalize();
+        this.directory = configDirectory.resolve("servermesh-security").toAbsolutePath().normalize();
         Files.createDirectories(directory);
         if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));

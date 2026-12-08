@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.servermesh.common.routing.ShardRoute;
 import com.servermesh.common.world.BootstrapProfileProtocol;
+import com.servermesh.common.security.MeshTls;
 import com.servermesh.common.world.MeshDimension;
 import com.servermesh.gateway.config.GatewayConfig;
 import com.servermesh.gateway.config.WorldProfileSettings;
@@ -102,7 +103,13 @@ public final class GatewayBootstrapProfiles {
     }
 
     public void serve(Socket socket) throws IOException {
-        String shardId = BootstrapProfileProtocol.serve(socket, secrets, profiles::get);
+        // Do not leak a different shard's profile even if a key is misconfigured:
+        // the authenticated client certificate is the shard identity boundary.
+        String authorized = MeshTls.shardId(socket);
+        String secret = secrets.get(authorized);
+        if (secret == null) throw new IOException("client certificate shard not bootstrap-enrolled");
+        String shardId = BootstrapProfileProtocol.serve(socket,
+                Map.of(authorized, secret), profiles::get);
         System.out.println("[gateway] authorized bootstrap world profile shard=" + shardId);
     }
 

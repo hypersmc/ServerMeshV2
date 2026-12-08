@@ -48,12 +48,25 @@ public final class NativeChunkDataProtocol {
     public static String serverHandshake(DataInputStream input, DataOutputStream output,
                                          String secret) throws IOException {
         validateSecret(secret);
+        return serverHandshake(input, output, shardId -> secret);
+    }
+
+    /**
+     * Per-shard challenge auth for auto-enrolled mTLS mode. The server must
+     * first authenticate the TLS client certificate and bind its shardId;
+     * this resolver only selects that shard's independent HMAC key.
+     */
+    public static String serverHandshake(DataInputStream input, DataOutputStream output,
+                                         java.util.function.Function<String, String> secretForShard)
+            throws IOException {
         int version = input.readUnsignedByte();
         if (version != VERSION) throw new IOException("unsupported native chunk version: " + version);
         String shardId = input.readUTF();
         if (shardId.isBlank() || shardId.length() > 128) {
             throw new IOException("invalid native chunk shard ID");
         }
+        String secret = secretForShard.apply(shardId);
+        validateSecret(secret);
         byte[] challenge = new byte[32];
         RANDOM.nextBytes(challenge);
         output.write(challenge);

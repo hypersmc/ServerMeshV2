@@ -147,8 +147,12 @@ public final class MeshGatewayServer {
                 nativeChunkData = new NativeChunkDataServer(
                         config.nativeChunkTransportSharedSecret,
                         java.util.Set.copyOf(config.shards.stream().map(route -> route.shardId()).toList()),
-                        MAPPER, config.chunkStreamDiagnosticsEnabled);
-                if (autoSecurity != null) nativeChunkData.setAutoSecurity(autoSecurity);
+                        MAPPER, config.chunkStreamDiagnosticsEnabled, autoSecurity);
+                if (autoSecurity != null
+                        && (config.nativeChunkTransportSharedSecret == null
+                            || config.nativeChunkTransportSharedSecret.isBlank())) {
+                    System.out.println("[gateway] native chunk HMAC using individual auto-enrollment keys per shard");
+                }
                 persistentTransport.setNativeChunkDataServer(nativeChunkData);
             }
             persistentTransport.start();

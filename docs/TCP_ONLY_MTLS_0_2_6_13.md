@@ -1,5 +1,11 @@
 # ServerMesh 0.2.6.13 — Strict internal TCP + TLS 1.3 mTLS
 
+> **Updated for 0.2.6.14:** Normal container hosts no longer need to generate
+> or upload certificates themselves. Follow
+> [automatic mTLS enrollment](AUTO_MTLS_0_2_6_14.md) instead.
+> The manual OpenSSL/keytool and environment-variable procedure below is
+> retained solely for administrators explicitly choosing external PKI.
+
 ## What changed
 
 **Breaking upgrade, DO NOT deploy into the old plaintext 0.2.6.12 mesh without

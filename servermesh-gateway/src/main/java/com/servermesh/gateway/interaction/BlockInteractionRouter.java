@@ -3869,7 +3869,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 if (throughPortal && config.portalThroughBlockInteractionRefreshAfterMutation && portalPreviewManager != null) {
                     refreshThroughPortalPreviewAfterMutation(player, action, block, localRefreshPosition, response.snapshot());
                 }
-                sendActionBar(player, Component.text("Mesh block " + action.toLowerCase() + (throughPortal ? " routed through portal to " : " routed to ") + owner.shardId()));
+                if (!config.playerStatusTitlesEnabled) sendActionBar(player, Component.text("Mesh block " + action.toLowerCase() + (throughPortal ? " routed through portal to " : " routed to ") + owner.shardId()));
                 if (throughPortal && config.portalThroughBlockInteractionDebug) {
                     System.out.printf(Locale.ROOT,
                             "[gateway] through-portal %s %s -> %s %d,%d,%d via %s%n",

@@ -36,6 +36,7 @@ import com.servermesh.gateway.player.PlayerFallDamageRouter;
 import com.servermesh.gateway.player.PlayerPersistenceStore;
 import com.servermesh.gateway.player.PlayerRespawnResolver;
 import com.servermesh.gateway.player.PlayerSafeJoinManager;
+import com.servermesh.gateway.player.PlayerMeshStatus;
 import com.servermesh.gateway.player.PlayerStateSyncManager;
 import com.servermesh.gateway.player.PlayerVisibilityManager;
 import com.servermesh.gateway.portal.PortalPreviewManager;
@@ -206,6 +207,8 @@ public final class MeshGatewayServer {
         PlayerSafeJoinManager safeJoinManager = new PlayerSafeJoinManager(
                 config, directory, healthMonitor, shardClient, meshInstances, streamer, authorityRouter,
                 playerDimensionManager, playerPersistenceStore, portalEntityProjectionManager, playerVisibilityManager);
+        PlayerMeshStatus meshStatus = new PlayerMeshStatus(config, safeJoinManager, authorityRouter,
+                backendPlayerSessions, healthMonitor, playerStateSyncManager);
         authorityRouter.setExternallyHeldPlayerPredicate(safeJoinManager::isWaiting);
         healthMonitor.setProtectedChunkPredicate(safeJoinManager::isProtectedChunk);
         CoreGameplayTestManager coreTestManager = new CoreGameplayTestManager(
@@ -239,6 +242,7 @@ public final class MeshGatewayServer {
         portalPreviewManager.start();
         portalEntityProjectionManager.start();
         safeJoinManager.start();
+        meshStatus.start();
         MinecraftServer.getCommandManager().register(new ServerMeshGatewayCommand(
                 coreTestManager, authorityRouter, playerDimensionManager, safeJoinManager, healthMonitor));
 
@@ -265,6 +269,7 @@ public final class MeshGatewayServer {
         events.addListener(PlayerSpawnEvent.class, event -> {
             if (!event.isFirstSpawn()) return;
             Player player = event.getPlayer();
+            meshStatus.track(player);
             safeJoinManager.firstSpawnObserved(player);
             String dimension = initialPlayerDimension(config, playerPersistenceStore, player, playerDimensionManager);
             playerDimensionManager.setDimension(player, dimension);
@@ -301,7 +306,7 @@ public final class MeshGatewayServer {
             }
             if (authorityRouter.shouldFreezeMovement(player, next)) {
                 event.setCancelled(true);
-                player.sendActionBar(Component.text(authorityRouter.frozenReason(player)));
+                if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text(authorityRouter.frozenReason(player)));
                 return;
             }
             if (portalTransferManager.handleMove(player, next)) {
@@ -317,7 +322,8 @@ public final class MeshGatewayServer {
             ShardRoute owner = directory.ownerForBlock(dimension, next.x(), next.z());
             if (config.blockMovementIntoOfflineShards && healthMonitor.isUnavailable(owner.shardId())) {
                 event.setCancelled(true);
-                player.sendActionBar(Component.text("Mesh shard unavailable: " + owner.shardId() + " (" + healthMonitor.stateName(owner.shardId()) + ") | movement blocked"));
+                if (config.playerStatusTitlesEnabled) meshStatus.blocked(player, owner.shardId(), healthMonitor.stateName(owner.shardId()));
+                else player.sendActionBar(Component.text("Mesh shard unavailable: " + owner.shardId() + " (" + healthMonitor.stateName(owner.shardId()) + ") | movement blocked"));
                 return;
             }
             portalEntityProjectionManager.recordLivePlayerPose(player, next);
@@ -423,6 +429,7 @@ public final class MeshGatewayServer {
                         authorityRouter.authorityShardId(event.getPlayer().getUuid()),
                         playerDimensionManager.dimension(event.getPlayer()), "disconnect-accepted");
             }
+            meshStatus.untrack(event.getPlayer());
             coreTestManager.onDisconnect(event.getPlayer());
             blockInteractionRouter.playerLeft(event.getPlayer());
             backendPlayerSessions.playerLeft(event.getPlayer());
@@ -461,6 +468,7 @@ public final class MeshGatewayServer {
 
             // Kick clients and stop the Minestom tick/network process before closing
             // the ServerMesh services that disconnect handlers still depend on.
+            shutdownStep("mesh status titles", meshStatus::close);
             shutdownStep("Minestom", MinecraftServer::stopCleanly);
             shutdownStep("chunk streamer", streamer::close);
             shutdownStep("chunk diagnostics", chunkDiagnostics::close);

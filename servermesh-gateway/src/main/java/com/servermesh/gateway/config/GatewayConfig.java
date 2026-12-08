@@ -231,6 +231,9 @@ public final class GatewayConfig {
     /** Minimum interval between waiting-status messages sent to a held player. */
     public long safeJoinStatusIntervalMillis = 1000L;
 
+    /** Centered mesh connection/recovery status instead of routine chat and action-bar diagnostics. */
+    public boolean playerStatusTitlesEnabled = true;
+
     /** Center-plus-neighbor chunk radius that must be authoritative before an unavailable-authority hold releases. */
     public int authorityUnavailableHoldCollisionRadiusChunks = 1;
 

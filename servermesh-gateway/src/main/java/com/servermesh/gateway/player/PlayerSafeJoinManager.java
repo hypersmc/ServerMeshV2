@@ -278,6 +278,17 @@ public final class PlayerSafeJoinManager implements ShardHealthMonitor.Listener,
                 + "ms reason=" + pending.holdReason;
     }
 
+    /** Snapshot of the actual safe hold state, without changing its lifecycle. */
+    public PlayerMeshStatus.Status titleStatus(Player player) {
+        PendingHold pending = player == null ? null : pendingByPlayer.get(player.getUuid());
+        if (pending == null) return null;
+        if (healthMonitor.isOnline(pending.owner.shardId())) {
+            return new PlayerMeshStatus.Status("Restoring world", "Loading protected position and chunks", pending.owner.shardId(), true);
+        }
+        String title = pending.kind == HoldKind.INITIAL_JOIN ? "Waiting for server" : "Reconnecting";
+        return new PlayerMeshStatus.Status(title, pending.owner.shardId() + " is " + healthMonitor.stateName(pending.owner.shardId()), pending.owner.shardId(), true);
+    }
+
     /** Keeps coordinates pinned while allowing camera yaw/pitch changes. */
     public boolean handleMove(PlayerMoveEvent event) {
         if (event == null) {
@@ -321,7 +332,7 @@ public final class PlayerSafeJoinManager implements ShardHealthMonitor.Listener,
         }
 
         event.setCancelled(true);
-        event.getPlayer().sendActionBar(Component.text(status(event.getPlayer())));
+        if (!config.playerStatusTitlesEnabled) event.getPlayer().sendActionBar(Component.text(status(event.getPlayer())));
         return true;
     }
 
@@ -391,7 +402,7 @@ public final class PlayerSafeJoinManager implements ShardHealthMonitor.Listener,
         playerDimensions.setDimension(pending.player, pending.dimension);
         streamer.clear(pending.player.getUuid());
         applyHoldOnTick(pending);
-        pending.player.sendMessage(Component.text("ServerMesh is protecting your exact position while shard "
+        if (!config.playerStatusTitlesEnabled) pending.player.sendMessage(Component.text("ServerMesh is protecting your exact position while shard "
                 + pending.owner.shardId() + " is unavailable. Reason: " + pending.holdReason));
         sendStatus(pending, true);
         long cachedAge = healthMonitor.cachedStatusAgeMillis(pending.owner.shardId());
@@ -712,9 +723,9 @@ public final class PlayerSafeJoinManager implements ShardHealthMonitor.Listener,
                 : "live-authority-restored";
         persistenceStore.saveNowAt(player, pending.protectedPosition, authorityRouter.authorityShardId(player.getUuid()),
                 pending.dimension, persistenceReason);
-        player.sendMessage(Component.text("ServerMesh authority hold released on " + pending.owner.shardId()
+        if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh authority hold released on " + pending.owner.shardId()
                 + " at " + formatPos(pending.protectedPosition) + "."));
-        player.sendActionBar(Component.text("Mesh shard ready: " + pending.owner.shardId()));
+        if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text("Mesh shard ready: " + pending.owner.shardId()));
         System.out.printf("[gateway] authority hold released player=%s kind=%s owner=%s position=%s holdReason=%s releaseReason=%s exactPositionPreserved=true%n",
                 player.getUsername(), pending.kind, pending.owner.shardId(), formatPos(pending.protectedPosition),
                 pending.holdReason, releaseReason);
@@ -743,7 +754,7 @@ public final class PlayerSafeJoinManager implements ShardHealthMonitor.Listener,
             return;
         }
         pending.lastStatusMillis = now;
-        if (pending.player.isOnline()) {
+        if (!config.playerStatusTitlesEnabled && pending.player.isOnline()) {
             pending.player.sendActionBar(Component.text("Waiting safely for shard " + pending.owner.shardId()
                     + " (" + healthMonitor.stateName(pending.owner.shardId()) + ") | exact position protected"));
         }

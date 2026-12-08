@@ -333,7 +333,7 @@ public final class PortalTransferManager {
             } else {
                 exitLatches.remove(playerId);
             }
-            player.sendMessage(Component.text("ServerMesh portal transfer: " + source + " -> " + target
+            if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh portal transfer: " + source + " -> " + target
                     + " via " + targetOwner.shardId()));
             System.out.printf(Locale.ROOT,
                     "[gateway] portal transfer %s %s -> %s at %.2f %.2f %.2f -> %.2f %.2f %.2f shard=%s resolve=%s%n",

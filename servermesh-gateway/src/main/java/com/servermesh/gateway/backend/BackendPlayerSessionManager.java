@@ -480,6 +480,12 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         return state == null || !state.ready.get() ? Optional.empty() : Optional.of(state.route.shardId());
     }
 
+    /** The desired authority requires a real backend, not merely a prepared standby. */
+    public boolean requiresReadyBackend(UUID playerId, String desiredShard) {
+        return enabled() && supportsBackendSession(desiredShard)
+                && !(isVerified(playerId) && activeShard(playerId).filter(desiredShard::equals).isPresent());
+    }
+
     public boolean isReady(UUID playerId) {
         BackendSession state = sessions.get(playerId);
         return state != null && state.ready.get() && !state.activationInProgress.get()
@@ -1030,7 +1036,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         retryNotBeforeMillis.put(state.playerId, System.currentTimeMillis() + retryDelay);
         System.err.printf("[gateway] real backend Paper player unavailable player=%s shard=%s session=%s standby=%s: %s%n",
                 state.frontend.getUsername(), state.route.shardId(), state.sessionId, standby, message);
-        if (active || state.commitRequested.get()) {
+        if (!config.playerStatusTitlesEnabled && (active || state.commitRequested.get())) {
             sendFrontend(state.frontend, Component.text("ServerMesh real Paper player unavailable on "
                     + state.route.shardId() + ": " + message + " (console command fallback remains active)"));
         }
@@ -2121,7 +2127,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                             System.out.printf("[gateway] real backend Paper player verified player=%s uuid=%s shard=%s session=%s class=%s world=%s pos=%.2f,%.2f,%.2f%n",
                                     response.username(), response.playerId(), response.shardId(), response.sessionId(),
                                     response.bukkitClass(), response.world(), response.x(), response.y(), response.z());
-                            sendFrontend(state.frontend, Component.text("ServerMesh real Paper player ready on "
+                            if (!config.playerStatusTitlesEnabled) sendFrontend(state.frontend, Component.text("ServerMesh real Paper player ready on "
                                     + response.shardId() + " (" + simpleClassName(response.bukkitClass()) + ")"));
                         }
                     }

@@ -209,12 +209,9 @@ public final class PaperLiveDeltaService {
         if (!config.ownsBlockStrict(blockX, blockZ)) {
             return null;
         }
-        // Capture a versioned state even when push transport is temporarily
-        // down: the RPC reply can still authoritatively reconcile the client.
-        // Never publish anything if the live bridge is disabled.
-        if (!config.liveBlockDeltasEnabled) {
-            return null;
-        }
+        // Capture a versioned final state even when asynchronous live push is
+        // disabled or temporarily disconnected: a client-predicted door still
+        // requires a compact authoritative RPC reply before its ACK.
         BlockDelta delta = new BlockDelta(
                 config.shardId,
                 config.dimension,
@@ -226,7 +223,8 @@ public final class PaperLiveDeltaService {
                 reason,
                 System.currentTimeMillis()
         );
-        boolean sent = transport != null && transport.push(MeshNodeEndpoints.BLOCK_DELTA, delta);
+        boolean sent = config.liveBlockDeltasEnabled && transport != null
+                && transport.push(MeshNodeEndpoints.BLOCK_DELTA, delta);
         if (config.liveBlockDeltasDebug) {
             plugin.getLogger().info("live block delta " + (sent ? "sent" : "dropped") + " "
                     + materialKey + " at " + blockX + "," + y + "," + blockZ + " reason=" + reason);

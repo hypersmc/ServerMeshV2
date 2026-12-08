@@ -267,7 +267,7 @@ public final class PersistentTransportServer implements AutoCloseable {
                     }
                     registry.update(status);
                 } else if ("REPLY".equals(type)) {
-                    handleReply(envelope);
+                    handleReply(session.shardId, envelope);
                 } else if ("PUSH".equals(type)) {
                     handlePush(shardId, envelope);
                 } else {
@@ -279,14 +279,13 @@ public final class PersistentTransportServer implements AutoCloseable {
                 System.err.printf("[gateway] persistent transport client disconnected shard=%s: %s%n", shardId == null ? "unknown" : shardId, e.getMessage());
             }
         } finally {
-            if (shardId != null) {
-                Session current = sessions.get(shardId);
-                if (current == session || session == null) {
-                    sessions.remove(shardId);
-                }
-                failPendingForShard(shardId, "persistent node disconnected");
-                registry.markDisconnected(shardId);
-                System.out.printf("[gateway] persistent node disconnected: shard=%s%n", shardId);
+            // Only the STILL-CURRENT authenticated session may unregister a
+            // shard or invalidate its health/pending requests. A rejected
+            // HELLO or replaced old socket must never knock out the real owner.
+            if (session != null && sessions.remove(session.shardId, session)) {
+                failPendingForShard(session.shardId, "persistent node disconnected");
+                registry.markDisconnected(session.shardId);
+                System.out.printf("[gateway] persistent node disconnected: shard=%s%n", session.shardId);
             }
         }
     }
@@ -312,15 +311,15 @@ public final class PersistentTransportServer implements AutoCloseable {
         }
     }
 
-    private void handleReply(JsonNode envelope) {
+    private void handleReply(String authenticatedShardId, JsonNode envelope) throws IOException {
         String replyTo = envelope.path("replyTo").asText("");
-        if (replyTo.isBlank()) {
-            return;
+        if (replyTo.isBlank()) return;
+        Pending pendingRequest = pending.get(replyTo);
+        if (pendingRequest == null) return;
+        if (!pendingRequest.shardId.equals(authenticatedShardId)) {
+            throw new IOException("mTLS shard attempted to reply to another shard's request");
         }
-        Pending pendingRequest = pending.remove(replyTo);
-        if (pendingRequest == null) {
-            return;
-        }
+        if (!pending.remove(replyTo, pendingRequest)) return;
         boolean ok = !envelope.has("ok") || envelope.path("ok").asBoolean(true);
         JsonNode body = envelope.path("body");
         if (!ok) {

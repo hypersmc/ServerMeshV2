@@ -1,0 +1,87 @@
+package com.servermesh.paper.http;
+
+import com.servermesh.common.blockentity.BlockEntityRequest;
+import com.servermesh.common.blockentity.BlockEntityResponse;
+import com.servermesh.common.blockentity.BlockEntityUpdateRequest;
+import com.servermesh.common.blockentity.BlockEntityUpdateResponse;
+import com.servermesh.common.entity.EntityInteractionRequest;
+import com.servermesh.common.entity.EntityInteractionResponse;
+import com.servermesh.common.entity.EntityStreamRequest;
+import com.servermesh.common.entity.EntityStreamResponse;
+import com.servermesh.common.entity.EntityTransferRequest;
+import com.servermesh.common.entity.EntityTransferResponse;
+import com.servermesh.common.player.AuthorityUpdateRequest;
+import com.servermesh.common.player.BackendPlayerInventoryRequest;
+import com.servermesh.common.player.BackendPlayerInventoryResponse;
+import com.servermesh.common.player.BackendPlayerSessionActivateRequest;
+import com.servermesh.common.player.BackendPlayerStateRequest;
+import com.servermesh.common.player.BackendPlayerStateResponse;
+import com.servermesh.common.player.BackendPlayerSessionCloseRequest;
+import com.servermesh.common.player.BackendPlayerSessionOpenRequest;
+import com.servermesh.common.player.BackendPlayerSessionOpenResponse;
+import com.servermesh.common.player.BackendPlayerSessionStatusRequest;
+import com.servermesh.common.player.BackendPlayerSessionStatusResponse;
+import com.servermesh.common.player.BackendPlayerTeleportRequest;
+import com.servermesh.common.player.PlayerAuthorityRequest;
+import com.servermesh.common.player.PlayerDamageRequest;
+import com.servermesh.common.player.PlayerDamageResponse;
+import com.servermesh.common.player.PlayerCommandRequest;
+import com.servermesh.common.player.PlayerCommandResponse;
+import com.servermesh.common.player.PlayerFoodRequest;
+import com.servermesh.common.player.PlayerFoodResponse;
+import com.servermesh.common.player.PlayerDebugResponse;
+import com.servermesh.common.player.PlayerInputFrame;
+import com.servermesh.common.player.PlayerRespawnRequest;
+import com.servermesh.common.player.PlayerRespawnResponse;
+import com.servermesh.common.player.PlayerShadowUpdateRequest;
+import com.servermesh.common.player.PlayerStreamRequest;
+import com.servermesh.common.player.PlayerStreamResponse;
+import com.servermesh.common.protocol.Ack;
+import com.servermesh.common.world.BlockMutationRequest;
+import com.servermesh.common.world.BlockMutationResponse;
+import com.servermesh.common.world.ChunkSnapshot;
+import com.servermesh.common.world.ChunkSnapshotRequest;
+import com.servermesh.common.world.PrewarmChunksRequest;
+import com.servermesh.common.world.PortalResolveRequest;
+import com.servermesh.common.world.PortalResolveResponse;
+import com.servermesh.common.workstation.WorkstationActionRequest;
+import com.servermesh.common.workstation.WorkstationActionResponse;
+
+import java.util.Map;
+
+
+/** Transport-neutral Paper action contract for authenticated TCP requests. */
+public interface PaperNodeActions {
+        Map<String, Object> healthPayload();
+        PlayerDebugResponse debugPlayers();
+        ChunkSnapshot chunkSnapshot(ChunkSnapshotRequest request) throws Exception;
+        Ack prewarmChunks(PrewarmChunksRequest request) throws Exception;
+        BlockMutationResponse mutateBlock(BlockMutationRequest request) throws Exception;
+        BlockEntityResponse blockEntity(BlockEntityRequest request) throws Exception;
+        BlockEntityUpdateResponse updateBlockEntity(BlockEntityUpdateRequest request) throws Exception;
+        WorkstationActionResponse workstationAction(WorkstationActionRequest request) throws Exception;
+        EntityStreamResponse entitiesNear(EntityStreamRequest request) throws Exception;
+        EntityInteractionResponse interactEntity(EntityInteractionRequest request) throws Exception;
+        EntityTransferResponse importEntity(EntityTransferRequest request) throws Exception;
+        EntityTransferResponse exportEntity(EntityTransferRequest request) throws Exception;
+        PlayerStreamResponse playersNear(PlayerStreamRequest request) throws Exception;
+        Ack preparePlayerImport(PlayerAuthorityRequest request) throws Exception;
+        Ack promotePlayer(PlayerAuthorityRequest request) throws Exception;
+        Ack demotePlayer(PlayerAuthorityRequest request) throws Exception;
+        Ack shadowPlayer(PlayerShadowUpdateRequest request) throws Exception;
+        Ack inputPlayer(PlayerInputFrame frame) throws Exception;
+        PlayerDamageResponse damagePlayer(PlayerDamageRequest request) throws Exception;
+        PlayerCommandResponse commandPlayer(PlayerCommandRequest request) throws Exception;
+        BackendPlayerSessionOpenResponse openBackendPlayerSession(BackendPlayerSessionOpenRequest request) throws Exception;
+        BackendPlayerSessionStatusResponse backendPlayerSessionStatus(BackendPlayerSessionStatusRequest request) throws Exception;
+        BackendPlayerInventoryResponse backendPlayerInventory(BackendPlayerInventoryRequest request) throws Exception;
+        BackendPlayerStateResponse backendPlayerState(BackendPlayerStateRequest request) throws Exception;
+        Ack activateBackendPlayerSession(BackendPlayerSessionActivateRequest request) throws Exception;
+        Ack teleportBackendPlayerSession(BackendPlayerTeleportRequest request) throws Exception;
+        Ack closeBackendPlayerSession(BackendPlayerSessionCloseRequest request) throws Exception;
+        PlayerFoodResponse consumeFood(PlayerFoodRequest request) throws Exception;
+        PlayerRespawnResponse respawnPlayer(PlayerRespawnRequest request) throws Exception;
+        PortalResolveResponse resolvePortal(PortalResolveRequest request) throws Exception;
+        Ack compatibilityPromote(AuthorityUpdateRequest request) throws Exception;
+        Ack compatibilityDemote(AuthorityUpdateRequest request) throws Exception;
+    }

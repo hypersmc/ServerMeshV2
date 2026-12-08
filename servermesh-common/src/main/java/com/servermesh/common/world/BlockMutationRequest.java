@@ -27,12 +27,26 @@ public record BlockMutationRequest(
         /** Whether the authoritative shard should let the broken block create normal drops. */
         boolean dropItems,
         /** Only special through-portal preview operations need a full snapshot reply. */
-        boolean includeSnapshot
+        boolean includeSnapshot,
+        /** MAIN_HAND / OFF_HAND for Paper-owned authoritative placement. */
+        String placementHand,
+        /** Paper must validate + decrement its REAL CraftPlayer inventory, not Gateway shadow. */
+        boolean paperInventoryAuthority
 ) {
     public static final String BREAK = "BREAK";
     public static final String PLACE = "PLACE";
     /** Right-click/use an existing block, for example lever/button/door/trapdoor/fence gate. */
     public static final String INTERACT = "INTERACT";
+
+    /** Preserve old wire/constructor contract for legacy callers and tests. */
+    public BlockMutationRequest(UUID playerId, long sequence, String action, String dimension,
+                                int blockX, int y, int blockZ, String block, String blockFace,
+                                float playerYaw, float cursorX, float cursorY, float cursorZ,
+                                boolean insideBlock, boolean dropItems, boolean includeSnapshot) {
+        this(playerId, sequence, action, dimension, blockX, y, blockZ, block, blockFace,
+                playerYaw, cursorX, cursorY, cursorZ, insideBlock, dropItems,
+                includeSnapshot, "", false);
+    }
 
     public BlockMutationRequest(UUID playerId,
                                 long sequence,
@@ -73,5 +87,6 @@ public record BlockMutationRequest(
 
     public BlockMutationRequest {
         dimension = MeshDimension.normalize(dimension);
+        placementHand = placementHand == null ? "" : placementHand;
     }
 }

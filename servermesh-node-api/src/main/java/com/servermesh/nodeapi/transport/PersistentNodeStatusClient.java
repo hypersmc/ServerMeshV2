@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.node.MeshNodeStatus;
 import com.servermesh.nodeapi.MeshNodeEndpoints;
+import com.servermesh.common.security.MeshTls;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -104,7 +105,7 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
 
     private void runLoop() {
         while (running) {
-            try (Socket socket = new Socket(gatewayHost, gatewayPort);
+            try (Socket socket = MeshTls.connect(gatewayHost, gatewayPort);
                  BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
                  BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
                 socket.setTcpNoDelay(true);

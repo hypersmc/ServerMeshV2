@@ -153,6 +153,8 @@ public final class PaperWorldEventListener implements Listener {
         liveDeltas.scheduleLiveBlockEntityDelta(event.getBlock(), "paper-block-place");
         if (inConfiguredWorld(event.getBlock())) {
             liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+            if (event.getBlock().getBlockData() instanceof org.bukkit.block.data.type.Stairs)
+                liveDeltas.scheduleSettledStairs(event.getBlock());
             if (event instanceof BlockMultiPlaceEvent multi) {
                 for (var state : multi.getReplacedBlockStates()) liveDeltas.schedulePhysicsNeighborhood(state.getBlock());
             }
@@ -172,7 +174,11 @@ public final class PaperWorldEventListener implements Listener {
                 event.getBlock().getZ(),
                 "paper-block-break"));
         liveDeltas.scheduleLiveBlockDelta(event.getBlock(), "paper-block-break");
-        if (inConfiguredWorld(event.getBlock())) liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+        if (inConfiguredWorld(event.getBlock())) {
+            liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+            if (event.getBlock().getBlockData() instanceof org.bukkit.block.data.type.Stairs)
+                liveDeltas.scheduleSettledStairs(event.getBlock());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

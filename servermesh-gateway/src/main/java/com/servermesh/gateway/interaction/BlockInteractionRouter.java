@@ -163,6 +163,17 @@ public final class BlockInteractionRouter implements AutoCloseable {
         nativeContainerOpener = java.util.Objects.requireNonNull(opener);
     }
 
+    @FunctionalInterface
+    public interface NativeBlockUseSender {
+        boolean send(Player player, String shardId, ClientPlayerBlockPlacementPacket packet,
+                     java.util.function.Consumer<Boolean> completion);
+    }
+    private volatile NativeBlockUseSender nativeBlockUseSender = (player, shard, packet, completion) -> false;
+
+    public void setNativeBlockUseSender(NativeBlockUseSender sender) {
+        nativeBlockUseSender = java.util.Objects.requireNonNull(sender);
+    }
+
     private volatile PortalPreviewManager portalPreviewManager;
     private final PlayerDimensionManager playerDimensions;
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -863,11 +874,33 @@ public final class BlockInteractionRouter implements AutoCloseable {
         String clickedOwner = ownerShardId(dimension, clicked.blockX(), clicked.blockZ());
         String adjacentOwner = ownerShardId(dimension, adjacent.blockX(), adjacent.blockZ());
         if (!isWithinInteractionReach(player, clicked) || clickedState.isAir()
-                || !NativeBlockUsePolicy.local(active, clickedOwner, adjacentOwner)
-                || !config.backendPlayerContainerRelayEnabled || !nativeContainerOpener.open(player, clickedOwner, packet)) {
+                || !NativeBlockUsePolicy.local(active, clickedOwner, adjacentOwner)) {
             resendCurrentBlock(player, clicked.blockX(), clicked.blockY(), clicked.blockZ());
             resendCurrentBlock(player, adjacent.blockX(), adjacent.blockY(), adjacent.blockZ());
             sendActionBar(player, Component.text("Mesh native block use requires local Paper authority"));
+            return;
+        }
+        deferPrediction(player, packet.sequence());
+        boolean sent = nativeBlockUseSender.send(player, clickedOwner, packet, accepted -> {
+            if (!player.isOnline()) return;
+            if (accepted) {
+                acknowledge(player, packet.sequence());
+            } else {
+                MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+                    if (!player.isOnline()) return;
+                    if (dimension.equals(playerDimensions.dimension(player))) {
+                        resendCurrentBlock(player, clicked.blockX(), clicked.blockY(), clicked.blockZ());
+                        resendCurrentBlock(player, adjacent.blockX(), adjacent.blockY(), adjacent.blockZ());
+                    }
+                    acknowledge(player, packet.sequence());
+                });
+            }
+        });
+        if (!sent) {
+            resendCurrentBlock(player, clicked.blockX(), clicked.blockY(), clicked.blockZ());
+            resendCurrentBlock(player, adjacent.blockX(), adjacent.blockY(), adjacent.blockZ());
+            acknowledge(player, packet.sequence());
+            sendActionBar(player, Component.text("Mesh native block use unavailable"));
         }
     }
 

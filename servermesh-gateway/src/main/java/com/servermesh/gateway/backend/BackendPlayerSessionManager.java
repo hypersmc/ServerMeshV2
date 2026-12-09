@@ -113,6 +113,23 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.Clien
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelEventPacket;
 import org.geysermc.mcprotocollib.protocol.data.game.level.event.LevelEventType;
 
+import net.minestom.server.coordinate.BlockVec;
+import net.minestom.server.network.packet.client.play.ClientPlayerBlockPlacementPacket;
+import net.minestom.server.network.packet.server.play.BlockChangePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundBlockChangedAckPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockUpdatePacket;
+import java.util.function.Consumer;
+
+import com.servermesh.common.blockentity.BlockEntityRequest;
+import net.minestom.server.network.packet.server.play.WindowPropertyPacket;
+import net.minestom.server.network.packet.server.play.SoundEffectPacket;
+import net.minestom.server.network.packet.server.play.WorldEventPacket;
+import net.minestom.server.sound.SoundEvent;
+import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundRegistryDataPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSoundPacket;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.sound.Sound;
+
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -432,6 +449,9 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                         && slotPacket.windowId() == state.backendContainerId
                         && slotPacket.slot() >= 0 && slotPacket.slot() < 9) {
                     sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(slotPacket));
+                    System.out.printf("[gateway] native crafter toggle player=%s window=%d slot=%d enabled=%s%n",
+                            player.getUsername(), slotPacket.windowId(), slotPacket.slot(), slotPacket.newState());
+                    scheduleCrafterReadback(state, "toggle");
                 }
                 return true;
             }
@@ -466,27 +486,90 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         return false;
     }
 
-    /** Open the actual local Paper menu using the original vanilla use-on packet. */
-    public boolean openNativeContainer(Player player, String ownerShard,
-            net.minestom.server.network.packet.client.play.ClientPlayerBlockPlacementPacket packet) {
-        if (player == null || packet == null || !config.backendPlayerContainerRelayEnabled) return false;
-        if (!ownerShard.equals(paperInventoryAuthorityShard(player.getUuid()))) return false;
+    private BackendSession nativeUseSession(Player player, String ownerShard) {
+        if (player == null || ownerShard == null || !config.backendPlayerContainerRelayEnabled) return null;
+        if (!ownerShard.equals(paperInventoryAuthorityShard(player.getUuid()))) return null;
         BackendSession state = sessions.get(player.getUuid());
         if (state == null || !ownerShard.equals(state.route.shardId())
                 || !isControllingSession(state) || !state.verified.get() || !state.ready.get()
                 || state.closing.get() || state.activationInProgress.get() || state.respawnInProgress.get()
                 || state.movementSuppressed.get() || !state.dimension.equals(playerDimensions.dimension(player))
-                || !healthMonitor.isOnline(ownerShard) || state.client == null || !state.client.isConnected()) return false;
+                || !healthMonitor.isOnline(ownerShard) || state.client == null || !state.client.isConnected()) return null;
+        return state;
+    }
+
+    /** Open the actual local Paper menu using the original vanilla use-on packet. */
+    public boolean openNativeContainer(Player player, String ownerShard, ClientPlayerBlockPlacementPacket packet) {
+        BackendSession state = nativeUseSession(player, ownerShard);
+        if (state == null || packet == null) return false;
         try {
+            state.lastNativeMenuBlock = packet.blockPosition().asBlockVec();
+            state.lastNativeMenuUseNanos = System.nanoTime();
             sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(packet));
             System.out.printf("[gateway] native Paper container use forwarded player=%s shard=%s position=%s sequence=%d%n",
                     player.getUsername(), ownerShard, packet.blockPosition(), packet.sequence());
             return true;
         } catch (RuntimeException e) {
+            state.lastNativeMenuBlock = null;
             System.err.printf("[gateway] native Paper container use failed player=%s shard=%s: %s%n",
                     player.getUsername(), ownerShard, rootMessage(e));
             return false;
         }
+    }
+
+    private record PendingNativeUse(BlockVec clicked, BlockVec adjacent, Consumer<Boolean> completion) {
+        boolean matches(int x, int y, int z) {
+            return same(clicked, x, y, z) || same(adjacent, x, y, z);
+        }
+        private static boolean same(BlockVec pos, int x, int y, int z) {
+            return pos.blockX() == x && pos.blockY() == y && pos.blockZ() == z;
+        }
+    }
+
+    /** Keep the public prediction pending until the native Paper connection acknowledges it. */
+    public boolean sendNativeBlockUse(Player player, String ownerShard, ClientPlayerBlockPlacementPacket packet,
+                                      Consumer<Boolean> completion) {
+        BackendSession state = nativeUseSession(player, ownerShard);
+        if (state == null || packet == null || state.pendingNativeUses.size() >= 128) return false;
+        BlockVec clicked = packet.blockPosition().asBlockVec();
+        PendingNativeUse pending = new PendingNativeUse(clicked, clicked.relative(packet.blockFace()), completion);
+        int sequence = packet.sequence();
+        if (state.pendingNativeUses.putIfAbsent(sequence, pending) != null) return false;
+        try {
+            sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(packet));
+            scheduler.schedule(() -> {
+                if (state.pendingNativeUses.remove(sequence, pending)) pending.completion().accept(false);
+            }, 2000, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (RuntimeException e) {
+            state.pendingNativeUses.remove(sequence, pending);
+            System.err.printf("[gateway] native Paper block use failed player=%s shard=%s: %s%n",
+                    player.getUsername(), ownerShard, rootMessage(e));
+            return false;
+        }
+    }
+
+    private boolean handleNativeUseResponse(BackendSession state, Packet packet) {
+        if (packet instanceof ClientboundBlockUpdatePacket update) {
+            var entry = update.getEntry();
+            var pos = entry.getPosition();
+            if (canRelayEnvironment(state) && state.route.bounds().containsBlock(pos.getX(), pos.getZ())
+                    && state.pendingNativeUses.values().stream().anyMatch(p -> p.matches(pos.getX(), pos.getY(), pos.getZ()))) {
+                // Correct only the requesting client's prediction. Shared world
+                // state is still owned by the versioned TCP block delta stream.
+                state.frontend.sendPacket(new BlockChangePacket(new BlockVec(pos.getX(), pos.getY(), pos.getZ()), entry.getBlock()));
+            }
+            return true;
+        }
+        if (packet instanceof ClientboundBlockChangedAckPacket ack) {
+            for (var entry : state.pendingNativeUses.headMap(ack.getSequence(), true).entrySet()) {
+                if (state.pendingNativeUses.remove(entry.getKey(), entry.getValue())) {
+                    entry.getValue().completion().accept(canRelayEnvironment(state));
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     private void sendTrackedInventoryAction(BackendSession state, Packet packet) {
@@ -1860,12 +1943,39 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(event));
                 return true;
             }
+            if (packet instanceof ClientboundSoundPacket sound && sound.getSound().getName().contains("block.note_block.")) {
+                if (canRelayEnvironment(state) && state.route.bounds().containsBlock(sound.getX(), sound.getZ())) {
+                    SoundEvent event = SoundEvent.fromKey(sound.getSound().getName());
+                    if (event != null) {
+                        state.frontend.sendPacket(new SoundEffectPacket(event, Sound.Source.valueOf(sound.getCategory().name()),
+                                (int) Math.floor(sound.getX()), (int) Math.floor(sound.getY()), (int) Math.floor(sound.getZ()),
+                                sound.getVolume(), sound.getPitch(), sound.getSeed()));
+                    }
+                }
+                return true;
+            }
             if (packet instanceof ClientboundLevelEventPacket event
                     && (event.getEvent() == LevelEventType.SOUND_PLAY_JUKEBOX_SONG
                         || event.getEvent() == LevelEventType.SOUND_STOP_JUKEBOX_SONG)) {
                 var pos = event.getPosition();
-                if (canRelayEnvironment(state) && state.route.bounds().containsBlock(pos.getX(), pos.getZ()))
-                    state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(event));
+                if (!canRelayEnvironment(state) || !state.route.bounds().containsBlock(pos.getX(), pos.getZ())) return true;
+                WorldEventPacket translated = PaperContainerPacketBridge.toFrontend(event);
+                if (event.getEvent() == LevelEventType.SOUND_PLAY_JUKEBOX_SONG) {
+                    int song = translated.data();
+                    int mapped = JukeboxRegistryMapping.translate(state.jukeboxSongs, song, key -> {
+                        var registry = MinecraftServer.getJukeboxSongRegistry();
+                        var registryKey = registry.getKey(key);
+                        return registryKey == null ? -1 : registry.getId(registryKey);
+                    });
+                    if (mapped < 0) {
+                        if (state.missingJukeboxRegistryLogged.compareAndSet(false, true))
+                            System.err.printf("[gateway] unmapped Paper jukebox song shard=%s id=%d registrySize=%d%n",
+                                    state.route.shardId(), song, state.jukeboxSongs.size());
+                        return true;
+                    }
+                    translated = new WorldEventPacket(translated.effectId(), translated.position(), mapped, translated.disableRelativeVolume());
+                }
+                state.frontend.sendPacket(translated);
                 return true;
             }
         } catch (RuntimeException e) {
@@ -1874,6 +1984,50 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             return true;
         }
         return false;
+    }
+
+    /** Read actual block-entity properties, never invent a disabled slot on the client. */
+    private void scheduleCrafterReadback(BackendSession state, String reason) {
+        BlockVec pos = state.nativeCrafterBlock;
+        if (pos == null) return;
+        long generation = state.backendContainerGeneration.get();
+        long request = state.crafterReadbackEpoch.incrementAndGet();
+        int window = state.backendContainerId;
+        scheduler.schedule(() -> {
+            if (!currentCrafterReadback(state, generation, request, window)) return;
+            lifecycleExecutor.submit(() -> {
+                if (!currentCrafterReadback(state, generation, request, window)) return;
+                long properties = state.crafterPropertyEpoch.get();
+                try {
+                    var reply = shardClient.blockEntity(state.route, new BlockEntityRequest(state.playerId,
+                            request, state.dimension, pos.blockX(), pos.blockY(), pos.blockZ()));
+                    if (!reply.ok() || reply.snapshot() == null || !reply.snapshot().guiState().isCrafter()) return;
+                    synchronized (state.crafterPropertyEpoch) {
+                        if (!currentCrafterReadback(state, generation, request, window)
+                                || properties != state.crafterPropertyEpoch.get()) return;
+                        var gui = reply.snapshot().guiState();
+                        for (short slot = 0; slot < 9; slot++) {
+                            state.frontend.sendPacket(new WindowPropertyPacket(window, slot,
+                                    (short) (gui.isCrafterSlotDisabled(slot) ? 1 : 0)));
+                        }
+                        state.frontend.sendPacket(new WindowPropertyPacket(window, (short) 9,
+                                (short) (gui.crafterTriggered() ? 1 : 0)));
+                        System.out.printf("[gateway] native crafter readback player=%s window=%d mask=%d reason=%s%n",
+                                state.frontend.getUsername(), window, gui.crafterDisabledSlotsMask(), reason);
+                    }
+                } catch (Exception e) {
+                    System.err.printf("[gateway] native crafter readback failed player=%s: %s%n",
+                            state.frontend.getUsername(), rootMessage(e));
+                }
+            });
+        }, 150L, TimeUnit.MILLISECONDS);
+    }
+
+    private boolean currentCrafterReadback(BackendSession state, long generation, long request, int window) {
+        return canRelayEnvironment(state) && state.backendContainerOpen.get()
+                && state.backendContainerType == ContainerType.CRAFTER_3x3.ordinal()
+                && state.backendContainerGeneration.get() == generation
+                && state.crafterReadbackEpoch.get() == request && state.backendContainerId == window;
     }
 
     private boolean canRelayEnvironment(BackendSession state) {
@@ -2056,6 +2210,10 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         state.backendContainerStateId = 0;
         state.backendContainerPlayerInventoryOffset = -1;
         state.backendContainerOpen.set(true);
+        state.nativeCrafterBlock = packet.getType() == ContainerType.CRAFTER_3x3
+                && System.nanoTime() - state.lastNativeMenuUseNanos < TimeUnit.SECONDS.toNanos(2)
+                ? state.lastNativeMenuBlock : null;
+        state.lastNativeMenuBlock = null;
         try {
             if (state.frontend.getOpenInventory() != null) {
                 state.frontend.closeInventory();
@@ -2064,6 +2222,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             System.out.printf("[gateway] Paper-owned container opened player=%s shard=%s session=%s window=%d type=%s%n",
                     state.frontend.getUsername(), state.route.shardId(), state.sessionId,
                     state.backendContainerId, packet.getType());
+            if (state.nativeCrafterBlock != null) scheduleCrafterReadback(state, "open");
         } catch (RuntimeException e) {
             System.err.printf("[gateway] Paper container open relay failed player=%s shard=%s: %s%n",
                     state.frontend.getUsername(), state.route.shardId(), rootMessage(e));
@@ -2097,7 +2256,8 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 WindowItemsPacket frontendPacket = PaperContainerPacketBridge.toFrontend(contentPacket);
                 state.frontend.sendPacket(frontendPacket);
                 state.backendContainerStateId = contentPacket.getStateId();
-                state.backendContainerPlayerInventoryOffset = Math.max(-1, frontendPacket.items().size() - 36);
+                state.backendContainerPlayerInventoryOffset = NativeMenuLayout.playerInventoryOffset(
+                        state.backendContainerType, frontendPacket.items().size());
                 applyContainerPlayerInventoryContent(state, frontendPacket);
                 return;
             }
@@ -2148,7 +2308,12 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             }
             if (packet instanceof ClientboundContainerSetDataPacket dataPacket) {
                 if (!ownsContainer || dataPacket.getContainerId() != state.backendContainerId) return;
-                state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(dataPacket));
+                synchronized (state.crafterPropertyEpoch) {
+                    if (state.backendContainerType == ContainerType.CRAFTER_3x3.ordinal()) {
+                        state.crafterPropertyEpoch.incrementAndGet();
+                    }
+                    state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(dataPacket));
+                }
                 return;
             }
             if (packet instanceof ClientboundContainerClosePacket closePacket) {
@@ -2412,6 +2577,9 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
 
     private void closeState(BackendSession state, String reason, boolean notifyPaper) {
         if (state == null || !state.closing.compareAndSet(false, true)) return;
+        for (var entry : state.pendingNativeUses.entrySet()) {
+            if (state.pendingNativeUses.remove(entry.getKey(), entry.getValue())) entry.getValue().completion().accept(false);
+        }
         // closePlayerSessions removes the active map entry before reaching this method.
         // An open Paper menu still proves that this session owns the public window,
         // unless handoff commit already cleared it explicitly.
@@ -2569,6 +2737,12 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         @Override
         public void packetReceived(Session session, Packet packet) {
             if (!isTracked(state) || state.closing.get()) return;
+            if (packet instanceof ClientboundRegistryDataPacket registry) {
+                if (registry.getRegistry().asString().equals("minecraft:jukebox_song")) {
+                    state.jukeboxSongs = registry.getEntries().stream().map(entry -> entry.getId()).toList();
+                }
+                return;
+            }
             if (packet instanceof ClientboundLoginPacket loginPacket) {
                 state.backendEntityId = loginPacket.getEntityId();
                 return;
@@ -2580,6 +2754,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             if (captureBackendEnvironment(state, packet)) return;
             if (capturePaperRecipes(state, packet)) return;
             if (relayLocalBlockEffects(state, packet)) return;
+            if (handleNativeUseResponse(state, packet)) return;
             boolean controlling = isControllingSession(state);
             if (isBackendInventoryPacket(packet)) {
                 // Record the response even if semantic authority has just moved.
@@ -2645,6 +2820,14 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         private final ConcurrentLinkedQueue<ServerPacket.Play> pendingLifecyclePackets = new ConcurrentLinkedQueue<>();
         private final PaperWorldEnvironment environment = new PaperWorldEnvironment();
         private final PaperRecipeState recipes = new PaperRecipeState();
+        private final java.util.concurrent.ConcurrentSkipListMap<Integer, PendingNativeUse> pendingNativeUses = new java.util.concurrent.ConcurrentSkipListMap<>();
+        private volatile BlockVec lastNativeMenuBlock;
+        private volatile long lastNativeMenuUseNanos;
+        private volatile BlockVec nativeCrafterBlock;
+        private final AtomicLong crafterReadbackEpoch = new AtomicLong();
+        private final AtomicLong crafterPropertyEpoch = new AtomicLong();
+        private volatile List<Key> jukeboxSongs = List.of();
+        private final AtomicBoolean missingJukeboxRegistryLogged = new AtomicBoolean();
         private volatile ClientboundSetHealthPacket pendingHealthPacket;
         private volatile org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode pendingGameMode;
         private volatile ClientboundPlayerAbilitiesPacket pendingAbilitiesPacket;

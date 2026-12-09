@@ -131,6 +131,29 @@ public final class PaperLiveDeltaService {
         }
     }
 
+    /** Capture settled stair shapes after Paper has updated all horizontal neighbors. */
+    public void scheduleSettledStairs(org.bukkit.block.Block block) {
+        if (block == null || block.getWorld() != world() || !config().liveBlockDeltasEnabled) return;
+        int x = block.getX(), y = block.getY(), z = block.getZ();
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!config().liveBlockDeltasEnabled) return;
+            World world = world();
+            for (int[] offset : PHYSICS_NEIGHBORS) {
+                if (offset[1] != 0) continue;
+                int xx = x + offset[0], zz = z + offset[2];
+                if (!config().ownsBlockStrict(xx, zz)
+                        || !world.isChunkLoaded(Math.floorDiv(xx, 16), Math.floorDiv(zz, 16))) continue;
+                var neighbor = world.getBlockAt(xx, y, zz);
+                if (neighbor.getBlockData() instanceof org.bukkit.block.data.type.Stairs) {
+                    // A forced final state repairs stale client shapes even if the
+                    // same state was already published while prediction was pending.
+                    markChunkDirty(Math.floorDiv(xx, 16), Math.floorDiv(zz, 16));
+                    publishBlockDelta(xx, y, zz, blockDataKey(neighbor), "paper-settled-stair-shape");
+                }
+            }
+        }, 2L);
+    }
+
     private void queuePhysicsPosition(int x, int y, int z) {
         if (!config().ownsBlockStrict(x, z) || y < world().getMinHeight() || y >= world().getMaxHeight()) return;
         PhysicsPosition pos = new PhysicsPosition(x, y, z);

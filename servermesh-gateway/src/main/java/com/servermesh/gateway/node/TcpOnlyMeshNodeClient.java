@@ -207,6 +207,17 @@ public final class TcpOnlyMeshNodeClient implements MeshNodeClient {
     @Override public PlayerDamageResponse damagePlayer(ShardRoute s, PlayerDamageRequest r) throws IOException, InterruptedException {
         return rpc(s, MeshNodeEndpoints.PLAYER_DAMAGE, r, PlayerDamageResponse.class);
     }
+    @Override public com.servermesh.common.world.WorldEnvironmentSnapshot worldEnvironment(ShardRoute s)
+            throws IOException, InterruptedException {
+        return rpc(s, MeshNodeEndpoints.WORLD_ENVIRONMENT_GET, java.util.Map.of(),
+                com.servermesh.common.world.WorldEnvironmentSnapshot.class, Duration.ofSeconds(2));
+    }
+
+    @Override public Ack applyWorldEnvironment(ShardRoute s, com.servermesh.common.world.WorldEnvironmentSnapshot state)
+            throws IOException, InterruptedException {
+        return rpc(s, MeshNodeEndpoints.WORLD_ENVIRONMENT_APPLY, state, Ack.class, Duration.ofSeconds(2));
+    }
+
     @Override public PlayerCommandResponse commandPlayer(ShardRoute s, PlayerCommandRequest r) throws IOException, InterruptedException {
         return rpc(s, MeshNodeEndpoints.PLAYER_COMMAND, r, PlayerCommandResponse.class);
     }

@@ -9,6 +9,8 @@ public final class MeshNodeEndpoints {
     private MeshNodeEndpoints() {}
 
     public static final String HEALTH = "/health";
+    public static final String WORLD_ENVIRONMENT_GET = "/world/environment/get";
+    public static final String WORLD_ENVIRONMENT_APPLY = "/world/environment/apply";
     public static final String CHUNK_SNAPSHOT = "/chunkSnapshot";
     public static final String PREWARM_CHUNKS = "/prewarmChunks";
     public static final String AUTHORITY_PROMOTE = "/authority/promote";

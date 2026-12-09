@@ -228,7 +228,8 @@ public final class PersistentNodeStatusClient implements AutoCloseable {
     }
 
     private static boolean isReadOnlyQuery(String operation) {
-        return MeshNodeEndpoints.ENTITIES_NEAR.equals(operation)
+        return MeshNodeEndpoints.WORLD_ENVIRONMENT_GET.equals(operation)
+                || MeshNodeEndpoints.ENTITIES_NEAR.equals(operation)
                 || MeshNodeEndpoints.PLAYERS_NEAR.equals(operation)
                 || MeshNodeEndpoints.BLOCK_ENTITY.equals(operation)
                 || MeshNodeEndpoints.PLAYER_BACKEND_STATUS.equals(operation)

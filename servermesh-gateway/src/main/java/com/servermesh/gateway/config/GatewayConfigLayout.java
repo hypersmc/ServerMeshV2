@@ -142,7 +142,7 @@ public final class GatewayConfigLayout {
                 "defaultGameMode", "spawnX", "spawnY", "spawnZ",
                 "spawnYaw", "spawnPitch", "spawnDimension").contains(key)) return "server";
 
-        if (key.equals("worldProfile") || key.equals("defaultDimension")) return "world";
+        if (key.equals("worldProfile") || key.equals("defaultDimension") || key.startsWith("worldEnvironment")) return "world";
 
         if (key.equals("autoMeshCertificates")
                 || key.equals("nodeTransport") || key.startsWith("persistentTransport")

@@ -33,6 +33,10 @@ public final class GatewayConfig {
     /** Expected loaded-world identity. Disabled until all shards have been audited and configured. */
     public WorldProfileSettings worldProfile = new WorldProfileSettings();
 
+    /** One fixed Paper environment source per mesh dimension; first configured route by default. */
+    public boolean worldEnvironmentSyncEnabled = true;
+    public java.util.Map<String, String> worldEnvironmentLeaders = new java.util.LinkedHashMap<>();
+
     /** Strict internal mTLS request/reply; HTTP fallback is no longer supported. */
     public String nodeTransport = "tcp-only";
 

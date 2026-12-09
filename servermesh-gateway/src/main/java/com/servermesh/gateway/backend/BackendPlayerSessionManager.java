@@ -1716,13 +1716,13 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         synchronized (state.environment) {
             ServerPacket.Play translated = state.environment.accept(packet);
             if (translated == null) return false;
-            if (canRelayEnvironment(state)) state.frontend.sendPacket(translated);
+            if (!config.worldEnvironmentSyncEnabled && canRelayEnvironment(state)) state.frontend.sendPacket(translated);
             return true;
         }
     }
 
     private void flushBackendEnvironment(BackendSession state) {
-        if (!config.backendPlayerEnvironmentRelayEnabled) return;
+        if (config.worldEnvironmentSyncEnabled || !config.backendPlayerEnvironmentRelayEnabled) return;
         synchronized (state.environment) {
             if (!canRelayEnvironment(state)) return;
             for (ServerPacket.Play packet : state.environment.snapshot()) {

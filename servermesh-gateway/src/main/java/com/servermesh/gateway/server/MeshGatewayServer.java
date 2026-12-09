@@ -237,6 +237,8 @@ public final class MeshGatewayServer {
         healthMonitor.addListener(safeJoinManager);
         healthMonitor.addListener(backendPlayerSessions);
         healthMonitor.start();
+        var worldEnvironment = new com.servermesh.gateway.world.MeshWorldEnvironment(config, directory, shardClient, healthMonitor, meshInstances);
+        worldEnvironment.start();
         entityStreamManager.start();
         playerVisibilityManager.start();
         playerStateSyncManager.start();
@@ -474,6 +476,7 @@ public final class MeshGatewayServer {
             // the ServerMesh services that disconnect handlers still depend on.
             shutdownStep("mesh status titles", meshStatus::close);
             shutdownStep("shard border debug", borderDebug::close);
+            shutdownStep("world environment", worldEnvironment::close);
             shutdownStep("Minestom", MinecraftServer::stopCleanly);
             shutdownStep("chunk streamer", streamer::close);
             shutdownStep("chunk diagnostics", chunkDiagnostics::close);

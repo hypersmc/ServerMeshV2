@@ -175,7 +175,7 @@ public final class GatewayDimensionInstances {
         instance.enableAutoChunkLoad(true);
         // Paper supplies periodic time updates per controlling session. Do not
         // broadcast a competing Minestom time packet to every mesh player.
-        if (config.backendPlayerSessionsEnabled && config.backendPlayerEnvironmentRelayEnabled) {
+        if (!config.worldEnvironmentSyncEnabled && config.backendPlayerSessionsEnabled && config.backendPlayerEnvironmentRelayEnabled) {
             instance.setTimeSynchronizationTicks(0);
         }
         System.out.println("[gateway] created client mesh instance for dimension " + dimension

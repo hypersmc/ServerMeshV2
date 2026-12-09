@@ -122,6 +122,16 @@ public interface MeshNodeClient extends AutoCloseable {
 
     PortalResolveResponse resolvePortal(ShardRoute shard, PortalResolveRequest request) throws IOException, InterruptedException;
 
+    default com.servermesh.common.world.WorldEnvironmentSnapshot worldEnvironment(ShardRoute shard)
+            throws IOException, InterruptedException {
+        throw new IOException("world environment operation unsupported");
+    }
+
+    default Ack applyWorldEnvironment(ShardRoute shard, com.servermesh.common.world.WorldEnvironmentSnapshot state)
+            throws IOException, InterruptedException {
+        throw new IOException("world environment operation unsupported");
+    }
+
     boolean health(ShardRoute shard, Duration timeout);
 
     @Override

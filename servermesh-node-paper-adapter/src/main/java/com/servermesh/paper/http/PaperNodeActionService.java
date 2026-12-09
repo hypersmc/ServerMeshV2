@@ -65,6 +65,8 @@ import com.servermesh.paper.portal.PaperPortalService;
 import com.servermesh.paper.workstation.WorkstationActionService;
 
 import org.bukkit.World;
+import org.bukkit.GameRule;
+import com.servermesh.common.world.WorldEnvironmentSnapshot;
 import org.bukkit.Bukkit;
 
 import java.time.Instant;
@@ -194,6 +196,9 @@ public final class PaperNodeActionService implements PaperNodeActions {
 
     public Object handlePersistentRequest(String operation, JsonNode body) throws Exception {
         return switch (operation) {
+            case MeshNodeEndpoints.WORLD_ENVIRONMENT_GET -> runSync(this::captureWorldEnvironment);
+            case MeshNodeEndpoints.WORLD_ENVIRONMENT_APPLY -> runSync(() ->
+                    applyWorldEnvironment(mapper.treeToValue(body, WorldEnvironmentSnapshot.class)));
             case MeshNodeEndpoints.PREWARM_CHUNKS -> prewarmChunks(mapper.treeToValue(body, PrewarmChunksRequest.class));
             case MeshNodeEndpoints.BLOCK_MUTATE -> mutateBlock(mapper.treeToValue(body, BlockMutationRequest.class));
             case MeshNodeEndpoints.PLAYER_PREPARE_IMPORT -> preparePlayerImport(mapper.treeToValue(body, PlayerAuthorityRequest.class));
@@ -231,6 +236,39 @@ public final class PaperNodeActionService implements PaperNodeActions {
             case MeshNodeEndpoints.ENTITIES_NEAR -> runSync(() -> entitiesNear(mapper.treeToValue(body, EntityStreamRequest.class)));
             default -> throw new IllegalArgumentException("unsupported persistent operation: " + operation);
         };
+    }
+
+    private WorldEnvironmentSnapshot captureWorldEnvironment() {
+        World w = world();
+        return new WorldEnvironmentSnapshot(config().dimension, w.getFullTime(),
+                Boolean.TRUE.equals(w.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE)),
+                Boolean.TRUE.equals(w.getGameRuleValue(GameRule.DO_WEATHER_CYCLE)),
+                w.hasStorm(), w.isThundering(), Math.max(0, w.getWeatherDuration()),
+                Math.max(0, w.getThunderDuration()), Math.max(0, w.getClearWeatherDuration()));
+    }
+
+    private Ack applyWorldEnvironment(WorldEnvironmentSnapshot desired) {
+        if (desired == null || !desired.dimension().equals(config().dimension))
+            return Ack.fail("world environment dimension mismatch");
+        World w = world();
+        if (!java.util.Objects.equals(w.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE), desired.daylightCycle()))
+            w.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, desired.daylightCycle());
+        if (!java.util.Objects.equals(w.getGameRuleValue(GameRule.DO_WEATHER_CYCLE), desired.weatherCycle()))
+            w.setGameRule(GameRule.DO_WEATHER_CYCLE, desired.weatherCycle());
+        if (desired.needsTimeCorrection(w.getFullTime())) w.setFullTime(desired.fullTime());
+        boolean weatherChanged = w.hasStorm() != desired.storm() || w.isThundering() != desired.thunder();
+        if (w.hasStorm() != desired.storm()) w.setStorm(desired.storm());
+        if (w.isThundering() != desired.thunder()) w.setThundering(desired.thunder());
+        // Bukkit resets duration when changing weather; restore the source timers last.
+        if (weatherChanged || WorldEnvironmentSnapshot.timerDiffers(w.getWeatherDuration(), desired.weatherDuration()))
+            w.setWeatherDuration(desired.weatherDuration());
+        if (weatherChanged || WorldEnvironmentSnapshot.timerDiffers(w.getThunderDuration(), desired.thunderDuration()))
+            w.setThunderDuration(desired.thunderDuration());
+        if (weatherChanged || WorldEnvironmentSnapshot.timerDiffers(w.getClearWeatherDuration(), desired.clearWeatherDuration()))
+            w.setClearWeatherDuration(desired.clearWeatherDuration());
+        if (w.hasStorm() != desired.storm() || w.isThundering() != desired.thunder())
+            return Ack.fail("weather change was rejected by Paper");
+        return Ack.ok("world environment synchronized");
     }
 
     @Override

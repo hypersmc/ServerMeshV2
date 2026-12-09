@@ -158,6 +158,8 @@ public final class GatewayConfig {
 
     /** Log every live block delta applied by the gateway. Useful for testing plugin/world-originated changes. */
     public boolean paperLiveBlockBridgeDebug = false;
+    /** Permit per-player opt-in visual ownership diagnostics. */
+    public boolean shardBorderDebug = true;
 
     /** Apply Paper/native entity deltas pushed over the persistent transport. */
     public boolean paperEntityDeltaBridgeEnabled = true;

@@ -58,6 +58,7 @@ public final class TestBlocksCommand {
     private final BlockEntityRevisionBumper blockEntityRevisionBumper;
     private final BlockEntitySnapshotProvider blockEntitySnapshotProvider;
     private final LongSupplier blockEntityDeltaSequence;
+    private boolean parityBuildActive;
 
     public TestBlocksCommand(JavaPlugin plugin,
                              Supplier<PaperNodeConfig> configSupplier,
@@ -114,7 +115,7 @@ public final class TestBlocksCommand {
     }
 
     private static String blockDataKey(org.bukkit.block.Block block) {
-        return block.getBlockData().getAsString(true);
+        return block.getBlockData().getAsString(false);
     }
 
     public boolean handle(CommandSender sender, String[] args) {
@@ -124,6 +125,10 @@ public final class TestBlocksCommand {
         } catch (Exception e) {
             sender.sendMessage("ServerMesh testblocks failed: " + e.getMessage());
             return true;
+        }
+
+        if (args.length > 1 && args[1].equalsIgnoreCase("parity")) {
+            return handleParity(sender, args, world);
         }
 
         boolean clearOnly = args.length > 1 && args[1].equalsIgnoreCase("clear");
@@ -147,6 +152,254 @@ public final class TestBlocksCommand {
                     + " (" + placed + " test blocks). View it through the gateway, open each GUI block, then restart Paper/gateway and revisit it.");
         });
         return true;
+    }
+
+    private boolean handleParity(CommandSender sender, String[] args, World world) {
+        if (!sender.hasPermission("servermesh.paper.admin")) {
+            sender.sendMessage("No permission to generate a parity platform.");
+            return true;
+        }
+        if (args.length == 3 && args[2].equalsIgnoreCase("list")) {
+            sender.sendMessage("Parity layout: " + ParityPlatformLayout.WIDTH + " x " + ParityPlatformLayout.DEPTH
+                    + " blocks; " + ParityPlatformLayout.stations().size() + " representative stations.");
+            for (var group : ParityPlatformLayout.groups()) {
+                sender.sendMessage(group.name() + ": " + String.join(", ", group.materials()));
+            }
+            return true;
+        }
+        boolean reset = args.length > 2 && args[2].equalsIgnoreCase("reset");
+        int offset = reset ? 3 : 2;
+        if (args.length != offset + 3) {
+            sender.sendMessage("Usage: /servermeshpaper testblocks parity [reset] <x> <y> <z> | parity list");
+            sender.sendMessage("New build requires empty air including its floor. Reset explicitly overwrites the entire footprint.");
+            return true;
+        }
+        final int x, y, z;
+        try {
+            x = Integer.parseInt(args[offset]); y = Integer.parseInt(args[offset + 1]); z = Integer.parseInt(args[offset + 2]);
+        } catch (NumberFormatException e) {
+            sender.sendMessage("Parity platform requires integer coordinates."); return true;
+        }
+        var bounds = config().bounds;
+        if (!ParityPlatformLayout.fits(bounds, x, z) || (long)y - 1 < world.getMinHeight()
+                || (long)y + 4 >= world.getMaxHeight()) {
+            sender.sendMessage("Parity platform must fit entirely inside this shard and build height. No coordinates were clamped.");
+            return true;
+        }
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            try {
+                buildParity(sender, world, x, y, z, reset);
+            } catch (RuntimeException e) {
+                plugin.getLogger().warning("Parity platform generation failed: " + e);
+                sender.sendMessage("Parity platform stopped: " + e.getMessage() + ". A partial platform may remain.");
+            }
+        });
+        return true;
+    }
+
+    private void buildParity(CommandSender sender, World world, int x, int y, int z, boolean reset) {
+        if (parityBuildActive) {
+            sender.sendMessage("A parity platform is already being generated on this shard.");
+            return;
+        }
+        parityBuildActive = true;
+        int width = ParityPlatformLayout.WIDTH, depth = ParityPlatformLayout.DEPTH;
+        var stations = ParityPlatformLayout.stations();
+        sender.sendMessage("Generating parity platform in batches. Keep the area clear until completion.");
+        new org.bukkit.scheduler.BukkitRunnable() {
+            private int stage = reset ? 1 : 0;
+            private int row = 0;
+            private int nextStation = 0;
+            private int placed = 0;
+            private final java.util.List<String> unavailable = new java.util.ArrayList<>();
+            private final java.util.List<String> manual = new java.util.ArrayList<>();
+
+            private void stop() {
+                parityBuildActive = false;
+                cancel();
+            }
+
+            @Override public void run() {
+                try {
+                    // Recheck the footprint if a local configuration reload occurred.
+                    if (!ParityPlatformLayout.fits(config().bounds, x, z)) {
+                        sender.sendMessage("Parity generation stopped: shard bounds changed. A partial platform may remain.");
+                        stop();
+                        return;
+                    }
+                    if (stage == 0) {
+                        // Read-only preflight, spread across ticks. Do not clear or
+                        // write a single block until the whole footprint is checked.
+                        int limit = Math.min(row + 2, depth);
+                        for (; row < limit; row++) for (int dx = 0; dx < width; dx++) {
+                            for (int dy = -1; dy <= 4; dy++) {
+                                var block = world.getBlockAt(x + dx, y + dy, z + row);
+                                if (!block.getType().isAir()) {
+                                    sender.sendMessage("Parity build refused: occupied block at "
+                                            + block.getX() + " " + block.getY() + " " + block.getZ()
+                                            + ". Choose empty sky or explicitly use parity reset in a disposable area.");
+                                    stop();
+                                    return;
+                                }
+                            }
+                        }
+                        if (row == depth) { stage = 1; row = 0; }
+                        return;
+                    }
+                    if (stage == 1) {
+                        int limit = Math.min(row + 2, depth);
+                        for (; row < limit; row++) for (int dx = 0; dx < width; dx++) {
+                            boolean aisle = dx % ParityPlatformLayout.PITCH == 0 || row % ParityPlatformLayout.PITCH == 0;
+                            if (!reset && !world.getBlockAt(x + dx, y - 1, z + row).getType().isAir()) {
+                                sender.sendMessage("Parity build stopped: floor changed after preflight. A partial platform may remain.");
+                                stop();
+                                return;
+                            }
+                            paritySet(world, x + dx, y - 1, z + row, aisle ? Material.POLISHED_ANDESITE : Material.SMOOTH_STONE);
+                            if (reset) for (int dy = 0; dy <= 4; dy++) paritySet(world, x + dx, y + dy, z + row, Material.AIR);
+                        }
+                        if (row == depth) stage = 2;
+                        return;
+                    }
+                    int limit = Math.min(nextStation + 4, stations.size());
+                    for (; nextStation < limit; nextStation++) {
+                        var station = stations.get(nextStation);
+                        int sx = x + station.dx(), sz = z + station.dz();
+                        String key = station.material();
+                        Material material = Material.matchMaterial(key.equals("DOUBLE_CHEST") ? "CHEST" : key);
+                        String status = "fixture";
+                        if (material == null || !material.isBlock()) {
+                            unavailable.add(key);
+                            status = "not in version";
+                        } else if (ParityPlatformLayout.manualOnly(key)) {
+                            manual.add(key);
+                            status = "manual setup";
+                        } else {
+                            try {
+                                placeParityStation(world, sx, y, sz, key, material);
+                                placed++;
+                            } catch (RuntimeException e) {
+                                manual.add(key);
+                                status = "setup failed";
+                                plugin.getLogger().warning("Parity station " + key + ": " + e.getMessage());
+                            }
+                        }
+                        placeParityLabel(world, sx, y, sz - 2, station.category(), key, status);
+                    }
+                    if (nextStation < stations.size()) return;
+                    clearChunkCache.accept("parity platform generated");
+                    sender.sendMessage("Parity platform at " + x + " " + y + " " + z + " on " + config().shardId
+                            + " (" + width + "x" + depth + ", " + placed + " placed stations).");
+                    if (!unavailable.isEmpty()) sender.sendMessage("Unavailable in this Paper version: " + String.join(", ", unavailable));
+                    if (!manual.isEmpty()) sender.sendMessage("Manual setup / skipped: " + String.join(", ", manual));
+                    sender.sendMessage("Station labels indicate placement, not passing behavior. Supply tools/items and wire redstone manually.");
+                    stop();
+                } catch (RuntimeException e) {
+                    plugin.getLogger().warning("Parity platform generation failed: " + e);
+                    sender.sendMessage("Parity platform stopped: " + e.getMessage() + ". A partial platform may remain.");
+                    stop();
+                }
+            }
+        }.runTaskTimer(plugin, 1L, 1L);
+    }
+
+    private void paritySet(World world, int x, int y, int z, Material material) {
+        var block = world.getBlockAt(x, y, z);
+        if (!config().ownsBlockStrict(x, z) || block.getType() == material) return;
+        setTestBlock(world, x, y, z, Bukkit.createBlockData(material));
+        if (material == Material.AIR) {
+            blockEntityDeltaPublisher.publish(BlockEntityDelta.remove(config().shardId, config().dimension,
+                    blockEntityDeltaSequence.getAsLong(), x, y, z, "parity-reset"));
+        }
+    }
+
+    private void placeParityStation(World world, int x, int y, int z, String key, Material material) {
+        if (key.equals("DOUBLE_CHEST")) {
+            for (int i = 0; i < 2; i++) {
+                var data = (org.bukkit.block.data.type.Chest) Bukkit.createBlockData(Material.CHEST);
+                data.setFacing(BlockFace.NORTH);
+                data.setType(i == 0 ? org.bukkit.block.data.type.Chest.Type.LEFT : org.bukkit.block.data.type.Chest.Type.RIGHT);
+                setTestBlock(world, x + i, y, z, data);
+            }
+            for (int i = 0; i < 2; i++) {
+                var block = world.getBlockAt(x + i, y, z);
+                if (block.getState() instanceof org.bukkit.block.Chest chest) {
+                    seedTestContainerInventory(chest.getBlockInventory(), Material.CHEST);
+                    publishParityBlockEntity(block);
+                }
+            }
+            return;
+        }
+        BlockData data = Bukkit.createBlockData(material);
+        if (data instanceof Door) { placeDoorTest(world, x,y,z,material,BlockFace.NORTH,false); return; }
+        if (data instanceof Bed) { placeBedTest(world,x,y,z,material,BlockFace.EAST); return; }
+        if (data instanceof TrapDoor) { placeTrapDoorTest(world,x,y,z,material,BlockFace.NORTH,Bisected.Half.BOTTOM,false); return; }
+        if (data instanceof Gate) { placeGateTest(world,x,y,z,material,BlockFace.NORTH,false); return; }
+        if (data instanceof Bisected && (key.equals("LARGE_FERN") || key.equals("SUNFLOWER") || key.equals("TALL_GRASS") || key.equals("LILAC"))) {
+            paritySet(world,x,y-1,z,Material.GRASS_BLOCK);
+            placeBisectedPlantTest(world,x,y,z,material); return;
+        }
+        if (material == Material.LEVER) {
+            placeLeverTest(world,x,y,z,BlockFace.NORTH,FaceAttachable.AttachedFace.FLOOR,false); return;
+        }
+        if (key.endsWith("_BUTTON")) {
+            placeButtonTest(world,x,y,z,material,BlockFace.NORTH,FaceAttachable.AttachedFace.FLOOR,false); return;
+        }
+        if (key.equals("BEACON")) {
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) paritySet(world,x+dx,y,z+dz,Material.IRON_BLOCK);
+            y++;
+        }
+        if (key.equals("LADDER") || key.contains("WALL_SIGN") || key.equals("TRIPWIRE_HOOK") || key.equals("REDSTONE_WALL_TORCH")) {
+            paritySet(world,x,y,z+1,Material.STONE);
+        }
+        if (key.equals("OAK_HANGING_SIGN")) paritySet(world,x,y+1,z,Material.OAK_PLANKS);
+        if (key.equals("CACTUS")) paritySet(world,x,y-1,z,Material.SAND);
+        if (data instanceof Directional directional) setFacingIfAllowed(directional, BlockFace.NORTH);
+        if (data instanceof Rotatable rotatable) setRotationIfAllowed(rotatable, BlockFace.SOUTH);
+        setTestBlock(world,x,y,z,data);
+        var block = world.getBlockAt(x,y,z);
+        var state = block.getState();
+        if (state instanceof Container container) {
+            seedTestContainerInventory(container.getInventory(), material);
+            publishParityBlockEntity(block);
+        } else if (state instanceof org.bukkit.block.Lectern lectern) {
+            ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+            if (book.getItemMeta() instanceof org.bukkit.inventory.meta.BookMeta meta) {
+                meta.setTitle("Parity test"); meta.setAuthor("ServerMesh");
+                meta.setPages("Page one: read this book.", "Page two: turn the page.");
+                book.setItemMeta(meta);
+                lectern.getInventory().setItem(0, book);
+            }
+            publishParityBlockEntity(block);
+        } else {
+            publishParityBlockEntity(block);
+        }
+    }
+
+    private void placeParityLabel(World world, int x, int y, int z, String category, String key, String status) {
+        setTestBlock(world,x,y,z,Bukkit.createBlockData("minecraft:oak_sign[rotation=8]"));
+        var block = world.getBlockAt(x,y,z);
+        if (block.getState() instanceof Sign sign) {
+            String label = key.toLowerCase(java.util.Locale.ROOT).replace('_',' ');
+            int split = label.length() <= 15 ? label.length() : label.lastIndexOf(' ', 15);
+            if (split <= 0) split = Math.min(15, label.length());
+            sign.setLine(0, category);
+            sign.setLine(1, label.substring(0, split));
+            sign.setLine(2, label.substring(split).trim());
+            sign.setLine(3, status);
+            sign.update(true, false);
+            publishParityBlockEntity(block);
+        }
+    }
+
+    private void publishParityBlockEntity(org.bukkit.block.Block block) {
+        BlockEntitySnapshot snapshot = blockEntitySnapshotProvider.snapshot(block);
+        if (snapshot == null) return;
+        chunkDirtyMarker.mark(block.getChunk().getX(), block.getChunk().getZ());
+        blockEntityRevisionBumper.bump(block);
+        snapshot = blockEntitySnapshotProvider.snapshot(block);
+        if (snapshot != null) blockEntityDeltaPublisher.publish(BlockEntityDelta.upsert(config().shardId,
+                blockEntityDeltaSequence.getAsLong(), snapshot, "parity-station"));
     }
 
     public boolean handlePortal(CommandSender sender, String[] args) {

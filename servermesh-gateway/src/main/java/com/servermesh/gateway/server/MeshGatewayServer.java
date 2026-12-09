@@ -44,6 +44,7 @@ import com.servermesh.gateway.portal.PortalTransferManager;
 import com.servermesh.gateway.routing.RegionDirectory;
 import com.servermesh.gateway.test.CoreGameplayTestManager;
 import com.servermesh.gateway.test.ServerMeshGatewayCommand;
+import com.servermesh.gateway.test.ShardBorderDebug;
 import com.servermesh.gateway.world.GatewayDimensionInstances;
 import com.servermesh.nodeapi.MeshNodeClient;
 
@@ -243,8 +244,10 @@ public final class MeshGatewayServer {
         portalEntityProjectionManager.start();
         safeJoinManager.start();
         meshStatus.start();
+        ShardBorderDebug borderDebug = new ShardBorderDebug(config, directory, playerDimensionManager, authorityRouter);
+        borderDebug.start();
         MinecraftServer.getCommandManager().register(new ServerMeshGatewayCommand(
-                coreTestManager, authorityRouter, playerDimensionManager, safeJoinManager, healthMonitor));
+                coreTestManager, authorityRouter, playerDimensionManager, safeJoinManager, healthMonitor, borderDebug));
 
         var events = MinecraftServer.getGlobalEventHandler();
         registerOptionalSpecialMenuPacketBridges();
@@ -430,6 +433,7 @@ public final class MeshGatewayServer {
                         playerDimensionManager.dimension(event.getPlayer()), "disconnect-accepted");
             }
             meshStatus.untrack(event.getPlayer());
+            borderDebug.untrack(event.getPlayer());
             coreTestManager.onDisconnect(event.getPlayer());
             blockInteractionRouter.playerLeft(event.getPlayer());
             backendPlayerSessions.playerLeft(event.getPlayer());
@@ -469,6 +473,7 @@ public final class MeshGatewayServer {
             // Kick clients and stop the Minestom tick/network process before closing
             // the ServerMesh services that disconnect handlers still depend on.
             shutdownStep("mesh status titles", meshStatus::close);
+            shutdownStep("shard border debug", borderDebug::close);
             shutdownStep("Minestom", MinecraftServer::stopCleanly);
             shutdownStep("chunk streamer", streamer::close);
             shutdownStep("chunk diagnostics", chunkDiagnostics::close);

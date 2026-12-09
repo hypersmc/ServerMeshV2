@@ -1,0 +1,17 @@
+# Shard boundary debugging and gameplay parity platform (0.2.6.26)
+
+## Per-player border overlay
+Use /sm border on, /sm border off, /sm border (toggle), or /sm border where. Cyan particles show actual configured position-ownership seams between shards; red shows a covered/unowned edge. The where command reports coordinates, segment endpoints, distance, current position owner and actual live authority. If nearest is an outer edge, it also reports the nearest internal seam.
+Uses RegionDirectory.ownerForBlock precedence, not chunk borders or arbitrary rectangles. Does not change routing, authority, hysteresis, physics, chunks or the real world border. Existing strict-lookup differences in overlapping regions are not changed.
+Per-player off by default, 24-block display range, capped to 96 particles every ten ticks and 16 concurrent viewers. Set diagnostics.shardBorderDebug=false (or flat shardBorderDebug=false) to disable globally. No private addresses displayed.
+
+## Expanded test platform
+Existing permission-protected Paper command:
+- /servermeshpaper testblocks parity list
+- /servermeshpaper testblocks parity <x> <y> <z>
+- /servermeshpaper testblocks parity reset <x> <y> <z> (DESTRUCTIVE: overwrites entire test volume).
+Original testblocks and testportal commands remain.
+Origin x/z is the northwest corner; y is the walking surface, floor is y-1. Footprint 48 x 120 blocks, y-1 through y+4. Entire footprint must fit within receiving shard's strict configured bounds. No silent clamping. Choose an empty sky area in a disposable test world; do not build/interact within footprint until completion. New generation preflights volume before writing and spreads work across ticks. Interruption can leave a partial platform; not a transactional world editor. Reset destroys existing blocks/contents inside volume; no undo.
+134 labelled representative stations in five sections: GUI (27), utility (45), redstone (42), special (11), placement (9). Seeded containers, paired doors/beds/plants, double chest fixture, lectern with book, beacon base, supported wall fixtures, labels for unavailable or manual setups. Material names resolved against running Paper, so newer wiki entries (e.g. copper chests and shelves) are reported rather than silently omitted. Current target remains 1.21.7. Active portals and some setup-dependent fixtures are manual. Some redstone, biome, fluid, mob and tool setups must be supplied by tester. Fixture placement is not a passing test; representative family coverage, not every material/color/oxidation variant or every possible state.
+Example ONLY for X=0 west/east seam: west Paper console `servermeshpaper testblocks parity -48 150 0` and east console `servermeshpaper testblocks parity 0 150 0` if both footprints fit and are empty. In-game the Paper command routes to controlling shard; use relevant console to generate opposite side without crossing. Cross-owner double chest/bed requires a separate manually built test; generator does not create structures across ownership boundaries.
+Validation: verify overlay at negative coordinates, both axes, overlapping bounds, a gap, and while changing dimension; disable and verify it disappears. Generate platform, check labels and inventory fixtures, compare interactions to standalone Paper. Test break/place, normal/creative inventories, persistence, two-player visibility, and same-shard versus cross-shard interaction separately. Geometry/layout unit tests do not execute a real Minecraft world.

@@ -12,6 +12,7 @@ import net.minestom.server.network.packet.client.play.ClientCloseWindowPacket;
 import net.minestom.server.network.packet.client.play.ClientNameItemPacket;
 import net.minestom.server.network.packet.client.play.ClientPlaceRecipePacket;
 import net.minestom.server.network.packet.client.play.ClientPlayerDiggingPacket;
+import net.minestom.server.network.packet.client.play.ClientPlayerBlockPlacementPacket;
 import net.minestom.server.network.packet.server.play.CloseWindowPacket;
 import net.minestom.server.network.packet.server.play.HeldItemChangePacket;
 import net.minestom.server.network.packet.server.play.OpenWindowPacket;
@@ -36,6 +37,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.S
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRenameItemPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundSetCreativeModeSlotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemOnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket;
 
 import java.util.function.Function;
@@ -121,6 +123,10 @@ final class PaperContainerPacketBridge {
 
     static ServerboundSetCarriedItemPacket toBackend(ClientHeldItemChangePacket packet) {
         return new ServerboundSetCarriedItemPacket(packet.slot());
+    }
+
+    static ServerboundUseItemOnPacket toBackend(ClientPlayerBlockPlacementPacket packet) {
+        return decodeBackend(packet, ClientPlayerBlockPlacementPacket.SERIALIZER, ServerboundUseItemOnPacket::new);
     }
 
     static ServerboundPlayerActionPacket toBackend(ClientPlayerDiggingPacket packet) {

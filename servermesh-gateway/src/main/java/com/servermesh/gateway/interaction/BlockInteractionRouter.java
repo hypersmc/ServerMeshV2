@@ -153,6 +153,16 @@ public final class BlockInteractionRouter implements AutoCloseable {
     public void setPaperInventoryShardResolver(java.util.function.Function<UUID, String> resolver) {
         this.paperInventoryShard = java.util.Objects.requireNonNull(resolver);
     }
+    @FunctionalInterface
+    public interface NativeContainerOpener {
+        boolean open(Player player, String shardId, ClientPlayerBlockPlacementPacket packet);
+    }
+    private volatile NativeContainerOpener nativeContainerOpener = (player, shard, packet) -> false;
+
+    public void setNativeContainerOpener(NativeContainerOpener opener) {
+        nativeContainerOpener = java.util.Objects.requireNonNull(opener);
+    }
+
     private volatile PortalPreviewManager portalPreviewManager;
     private final PlayerDimensionManager playerDimensions;
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -456,7 +466,20 @@ public final class BlockInteractionRouter implements AutoCloseable {
                 return;
             }
             if (isPaperBackedContainerBlock(clickedBlock)) {
-                routeContainerOpen(player, clickedPosition, packet.sequence());
+                String dimension = playerDimensions.dimension(player);
+                String owner = ownerShardId(dimension, clickedPosition.blockX(), clickedPosition.blockZ());
+                ContainerAuthorityPolicy.Route route = ContainerAuthorityPolicy.select(
+                        config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled,
+                        config.backendPlayerContainerRelayEnabled, paperInventoryShard.apply(player.getUuid()), owner, false);
+                switch (route) {
+                    case NATIVE -> {
+                        if (!nativeContainerOpener.open(player, owner, packet)) {
+                            sendActionBar(player, Component.text("Mesh container unavailable: Paper menu session not ready"));
+                        }
+                    }
+                    case DENY -> sendActionBar(player, Component.text("Mesh container requires local Paper inventory authority"));
+                    case LEGACY -> routeContainerOpen(player, clickedPosition, packet.sequence());
+                }
             } else if (isWorkstationGuiOpeningBlock(clickedBlock)) {
                 openWorkstationGui(player, clickedBlock, clickedPosition);
             } else {
@@ -1402,6 +1425,12 @@ public final class BlockInteractionRouter implements AutoCloseable {
     }
 
     private void routeContainerOpen(Player player, String dimension, ShardRoute owner, BlockVec position, int clientSequence, boolean throughPortal) {
+        // A virtual menu cannot transfer items atomically into a real Paper
+        // player's inventory. Never reopen that unsafe path on a failed native use.
+        if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled) {
+            sendActionBar(player, Component.text("Mesh remote container requires distributed inventory transactions"));
+            return;
+        }
         if (healthMonitor.isUnavailable(owner.shardId())) {
             sendActionBar(player, Component.text("Mesh container open denied: shard " + owner.shardId() + " is " + healthMonitor.stateName(owner.shardId())));
             if (!throughPortal) {
@@ -1433,12 +1462,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
             } catch (Exception e) {
                 System.err.printf("[gateway] container open route to %s failed at %d,%d,%d: %s%n",
                         owner.shardId(), position.blockX(), position.blockY(), position.blockZ(), e.getMessage());
-                BlockEntitySnapshot cached = blockEntityStore.get(dimension, position.blockX(), position.blockY(), position.blockZ());
-                if (cached != null && cached.hasContainerContents()) {
-                    instance.scheduleNextTick(inst -> openContainerInventory(player, cached));
-                    sendActionBar(player, Component.text("Mesh container opened from cached snapshot"));
-                    return;
-                }
+                // An old snapshot is not a safe writable inventory.
                 sendActionBar(player, Component.text("Mesh container open failed: " + owner.shardId()));
             }
         });

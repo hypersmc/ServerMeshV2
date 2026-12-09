@@ -190,6 +190,7 @@ public final class MeshGatewayServer {
         backendPlayerSessions.setChunkStreamDiagnostics(chunkDiagnostics);
         BlockInteractionRouter blockInteractionRouter = new BlockInteractionRouter(config, directory, shardClient, healthMonitor, meshInstances, blockEntityStore, playerDimensionManager);
         blockInteractionRouter.setPaperInventoryShardResolver(backendPlayerSessions::paperInventoryAuthorityShard);
+        blockInteractionRouter.setNativeContainerOpener(backendPlayerSessions::openNativeContainer);
         EntityStreamManager entityStreamManager = new EntityStreamManager(
                 config, directory, shardClient, healthMonitor, meshInstances, playerDimensionManager,
                 backendPlayerSessions::hasPaperInventoryAuthority);

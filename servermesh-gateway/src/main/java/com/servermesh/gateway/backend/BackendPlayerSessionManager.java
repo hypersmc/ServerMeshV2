@@ -420,6 +420,29 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         return false;
     }
 
+    /** Open the actual local Paper menu using the original vanilla use-on packet. */
+    public boolean openNativeContainer(Player player, String ownerShard,
+            net.minestom.server.network.packet.client.play.ClientPlayerBlockPlacementPacket packet) {
+        if (player == null || packet == null || !config.backendPlayerContainerRelayEnabled) return false;
+        if (!ownerShard.equals(paperInventoryAuthorityShard(player.getUuid()))) return false;
+        BackendSession state = sessions.get(player.getUuid());
+        if (state == null || !ownerShard.equals(state.route.shardId())
+                || !isControllingSession(state) || !state.verified.get() || !state.ready.get()
+                || state.closing.get() || state.activationInProgress.get() || state.respawnInProgress.get()
+                || state.movementSuppressed.get() || !state.dimension.equals(playerDimensions.dimension(player))
+                || !healthMonitor.isOnline(ownerShard) || state.client == null || !state.client.isConnected()) return false;
+        try {
+            sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(packet));
+            System.out.printf("[gateway] native Paper container use forwarded player=%s shard=%s position=%s sequence=%d%n",
+                    player.getUsername(), ownerShard, packet.blockPosition(), packet.sequence());
+            return true;
+        } catch (RuntimeException e) {
+            System.err.printf("[gateway] native Paper container use failed player=%s shard=%s: %s%n",
+                    player.getUsername(), ownerShard, rootMessage(e));
+            return false;
+        }
+    }
+
     private void sendTrackedInventoryAction(BackendSession state, Packet packet) {
         state.lastPaperInventoryActionNanos.set(System.nanoTime());
         state.client.send(packet);

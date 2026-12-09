@@ -1878,7 +1878,16 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 int containerId = contentPacket.getContainerId();
                 if (containerId == 0 && inventoryAuthority) {
                     WindowItemsPacket frontendPacket = PaperContainerPacketBridge.toFrontend(contentPacket);
-                    state.frontend.sendPacket(frontendPacket);
+                    if (creativePersonalInventory(state)) {
+                        // Creative's cursor is client-owned. A full window-0 packet
+                        // includes Paper's (normally empty) cursor and would delete
+                        // an item the client just lifted out of its inventory.
+                        for (SetSlotPacket slot : CreativePersonalInventory.slotCorrections(frontendPacket)) {
+                            state.frontend.sendPacket(slot);
+                        }
+                    } else {
+                        state.frontend.sendPacket(frontendPacket);
+                    }
                     applyPlayerInventoryContent(state, frontendPacket);
                     return;
                 }
@@ -1902,7 +1911,9 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     // Preserve Paper's special negative-window correction semantics on
                     // the public connection. Dedicated player-slot/cursor packets below
                     // maintain the gateway shadow inventory without guessing this mapping.
-                    state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(slotPacket));
+                    if (containerId != -1 || !creativePersonalInventory(state)) {
+                        state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(slotPacket));
+                    }
                     return;
                 }
                 if (!ownsContainer || containerId != state.backendContainerId) return;
@@ -1915,7 +1926,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             if (packet instanceof ClientboundSetCursorItemPacket cursorPacket) {
                 if (!inventoryAuthority && !ownsContainer) return;
                 SetCursorItemPacket frontendPacket = PaperContainerPacketBridge.toFrontend(cursorPacket);
-                state.frontend.sendPacket(frontendPacket);
+                if (!creativePersonalInventory(state)) state.frontend.sendPacket(frontendPacket);
                 applyPlayerInventoryCursor(state, frontendPacket);
                 return;
             }
@@ -1949,6 +1960,11 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     packet.getClass().getSimpleName(), rootMessage(e));
             if (ownsContainer) closeBackendContainer(state, "response-relay-failed", true, true);
         }
+    }
+
+    private boolean creativePersonalInventory(BackendSession state) {
+        return CreativePersonalInventory.clientOwnsCursor(state.frontend.getGameMode(),
+                state.backendContainerOpen.get(), state.frontend.getOpenInventory() != null);
     }
 
     private void applyPlayerInventoryContent(BackendSession state, WindowItemsPacket packet) {

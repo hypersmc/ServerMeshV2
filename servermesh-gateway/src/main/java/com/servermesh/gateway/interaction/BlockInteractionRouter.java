@@ -465,25 +465,27 @@ public final class BlockInteractionRouter implements AutoCloseable {
             if (isDuplicateBlockInteraction(player, clickedPosition)) {
                 return;
             }
-            if (isPaperBackedContainerBlock(clickedBlock)) {
-                String dimension = playerDimensions.dimension(player);
-                String owner = ownerShardId(dimension, clickedPosition.blockX(), clickedPosition.blockZ());
-                ContainerAuthorityPolicy.Route route = ContainerAuthorityPolicy.select(
-                        config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled,
-                        config.backendPlayerContainerRelayEnabled, paperInventoryShard.apply(player.getUuid()), owner, false);
-                switch (route) {
-                    case NATIVE -> {
-                        if (!nativeContainerOpener.open(player, owner, packet)) {
-                            sendActionBar(player, Component.text("Mesh container unavailable: Paper menu session not ready"));
-                        }
+            String dimension = playerDimensions.dimension(player);
+            String owner = ownerShardId(dimension, clickedPosition.blockX(), clickedPosition.blockZ());
+            ContainerAuthorityPolicy.Route route = ContainerAuthorityPolicy.select(
+                    config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled,
+                    config.backendPlayerContainerRelayEnabled, paperInventoryShard.apply(player.getUuid()), owner, false);
+            switch (route) {
+                case NATIVE -> {
+                    if (!nativeContainerOpener.open(player, owner, packet)) {
+                        sendActionBar(player, Component.text("Mesh menu unavailable: Paper menu session not ready"));
                     }
-                    case DENY -> sendActionBar(player, Component.text("Mesh container requires local Paper inventory authority"));
-                    case LEGACY -> routeContainerOpen(player, clickedPosition, packet.sequence());
                 }
-            } else if (isWorkstationGuiOpeningBlock(clickedBlock)) {
-                openWorkstationGui(player, clickedBlock, clickedPosition);
-            } else {
-                openVirtualBlockGui(player, clickedBlock, clickedPosition);
+                case DENY -> sendActionBar(player, Component.text("Mesh menu requires local Paper inventory authority"));
+                case LEGACY -> {
+                    if (isPaperBackedContainerBlock(clickedBlock)) {
+                        routeContainerOpen(player, clickedPosition, packet.sequence());
+                    } else if (isWorkstationGuiOpeningBlock(clickedBlock)) {
+                        openWorkstationGui(player, clickedBlock, clickedPosition);
+                    } else {
+                        openVirtualBlockGui(player, clickedBlock, clickedPosition);
+                    }
+                }
             }
             return;
         }
@@ -607,6 +609,10 @@ public final class BlockInteractionRouter implements AutoCloseable {
             return true;
         }
         if (isMeshGuiOpeningBlock(clickedBlock)) {
+            if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled) {
+                sendActionBar(player, Component.text("Mesh remote menu requires distributed inventory transactions"));
+                return true;
+            }
             if (packet.hand() == PlayerHand.OFF) {
                 return true;
             }

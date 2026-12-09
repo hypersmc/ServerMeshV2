@@ -40,7 +40,26 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.Serv
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemOnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket;
 
+import net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket;
+import net.minestom.server.network.packet.client.play.ClientRecipeBookSeenRecipePacket;
+import net.minestom.server.network.packet.client.play.ClientSetRecipeBookStatePacket;
+import net.minestom.server.network.packet.server.play.DeclareRecipesPacket;
+import net.minestom.server.network.packet.server.play.RecipeBookAddPacket;
+import net.minestom.server.network.packet.server.play.RecipeBookRemovePacket;
+import net.minestom.server.network.packet.server.play.RecipeBookSettingsPacket;
+import net.minestom.server.network.packet.server.play.PlaceGhostRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundUpdateRecipesPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookAddPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookRemovePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookSettingsPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundPlaceGhostRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundSetBeaconPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRecipeBookSeenRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRecipeBookChangeSettingsPacket;
+import org.geysermc.mcprotocollib.protocol.data.game.recipe.display.RecipeDisplayEntry;
+
 import java.util.function.Function;
+import java.util.OptionalInt;
 
 /**
  * Lossless wire-format conversion between the pinned Minestom and MCProtocolLib
@@ -131,6 +150,48 @@ final class PaperContainerPacketBridge {
 
     static ServerboundPlayerActionPacket toBackend(ClientPlayerDiggingPacket packet) {
         return decodeBackend(packet, ClientPlayerDiggingPacket.SERIALIZER, ServerboundPlayerActionPacket::new);
+    }
+
+    static ServerboundSetBeaconPacket toBackend(ClientSetBeaconEffectPacket packet) {
+        return decodeBackend(packet, ClientSetBeaconEffectPacket.SERIALIZER, ServerboundSetBeaconPacket::new);
+    }
+
+    static ServerboundRecipeBookSeenRecipePacket toBackend(ClientRecipeBookSeenRecipePacket packet) {
+        return new ServerboundRecipeBookSeenRecipePacket(packet.index());
+    }
+
+    static ServerboundRecipeBookChangeSettingsPacket toBackend(ClientSetRecipeBookStatePacket packet) {
+        return decodeBackend(packet, ClientSetRecipeBookStatePacket.SERIALIZER, ServerboundRecipeBookChangeSettingsPacket::new);
+    }
+
+    static DeclareRecipesPacket toFrontend(ClientboundUpdateRecipesPacket packet) {
+        return decodeFrontend(packet, DeclareRecipesPacket.SERIALIZER);
+    }
+
+    static RecipeBookAddPacket toFrontend(ClientboundRecipeBookAddPacket packet) {
+        // MCProtocolLib 1.21.7-1 reads optional recipe group as wireValue - 1
+        // but writes it without adding 1. Correct that only in the temporary
+        // codec input, without modifying the original backend packet.
+        var entries = packet.getEntries().stream().map(entry -> {
+            var c = entry.contents();
+            var group = c.group().isPresent() ? OptionalInt.of(c.group().getAsInt() + 1) : OptionalInt.empty();
+            return new ClientboundRecipeBookAddPacket.Entry(
+                    new RecipeDisplayEntry(c.id(), c.display(), group, c.category(), c.craftingRequirements()),
+                    entry.notification(), entry.highlight());
+        }).toList();
+        return decodeFrontend(new ClientboundRecipeBookAddPacket(entries, packet.isReplace()), RecipeBookAddPacket.SERIALIZER);
+    }
+
+    static RecipeBookRemovePacket toFrontend(ClientboundRecipeBookRemovePacket packet) {
+        return decodeFrontend(packet, RecipeBookRemovePacket.SERIALIZER);
+    }
+
+    static RecipeBookSettingsPacket toFrontend(ClientboundRecipeBookSettingsPacket packet) {
+        return decodeFrontend(packet, RecipeBookSettingsPacket.SERIALIZER);
+    }
+
+    static PlaceGhostRecipePacket toFrontend(ClientboundPlaceGhostRecipePacket packet) {
+        return decodeFrontend(packet, PlaceGhostRecipePacket.SERIALIZER);
     }
 
     private static <T> T decodeFrontend(MinecraftPacket packet, NetworkBuffer.Type<T> serializer) {

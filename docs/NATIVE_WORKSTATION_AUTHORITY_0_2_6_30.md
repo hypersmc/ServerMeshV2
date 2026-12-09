@@ -1,0 +1,15 @@
+# Native workstation authority (0.2.6.30)
+
+The .29 native storage container path is confirmed by the user for the Crafter reopen regression. Extend the same authority policy and native use-on relay to the existing recognized workstation/virtual GUI block families: crafting table, anvil variants, smithing table, grindstone, stonecutter, loom, cartography table, enchanting table, beacon and lectern with a book. In Paper inventory authority mode there is no writable virtual fallback, including through portals and across shard borders. Explicit legacy mode retains the old menu implementations.
+
+Existing native menu open/close, content, cursor, properties, click and XP relay remain in use. Add beacon effect selection only for an open native beacon menu, native anvil renaming and tracked menu button actions. Recipe book settings/seen/placement and ghost recipes follow the controlling Paper session. Cache the Paper recipe catalogue and unlocked recipe book per backend session; publish a full replacement on activation, and relay updates after that. Guard recipe placement by published recipe ID and stonecutter button selection by published catalogue. Correct MCProtocolLib 1.21.7-1 optional recipe group serialization in the temporary codec input. If conversion fails, clear the affected recipe cache and block unsupported recipe requests rather than using a different shard's IDs. Manual crafting and ordinary clicks continue.
+
+Limitations: recipe catalogue conversion uses the pinned libraries' codecs; Minestom's ingredient decoder does not support all tagged holder sets. Recipe decoding failures are logged and can leave recipe-book or stonecutter features unavailable. Server-side recipes still work through normal manual crafting clicks. Recipe IDs have no cross-session epoch in vanilla packets, so delayed client requests across a handoff still need live validation. Cartography inventory transactions are native but map data/ID namespace and banner/map visual rendering are not addressed. Native enchantment/beacon effects and client registries, sounds, animations and lectern behavior require live testing. No distributed remote workstation transactions; those remain denied in Paper-authoritative mode.
+
+## Test (disposable items)
+- Craft manually and via recipe book; shift-craft and check item conservation.
+- Anvil rename/repair/enchant, smithing upgrade/trim, grindstone XP reward.
+- Stonecutter select recipe; loom select pattern, enchanting table choose enchantment, beacon confirm payment, lectern page and take book.
+- Cartography clone/scale/lock items (map rendering is separate).
+- Close with ingredients or cursor items, reopen, cross shard, reconnect and verify inventory and XP. Re-test Crafter and personal Creative cursor. Check logs for native Paper container use forwarded, Paper-owned container opened, Paper recipe relay failed.
+- Verify local menus only and denied remote access. No config migration; deploy matching .30 JARs. Unit tests cover per-session recipe cache/replacement/invalidation, not actual vanilla crafting.

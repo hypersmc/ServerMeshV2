@@ -97,6 +97,16 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.Serve
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosRotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerAbilitiesPacket;
 
+import net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket;
+import net.minestom.server.network.packet.client.play.ClientRecipeBookSeenRecipePacket;
+import net.minestom.server.network.packet.client.play.ClientSetRecipeBookStatePacket;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundUpdateRecipesPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookAddPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookRemovePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookSettingsPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundPlaceGhostRecipePacket;
+
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -381,14 +391,31 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 return true;
             }
 
+            if (inventoryAuthority && packet instanceof ClientSetRecipeBookStatePacket settingsPacket) {
+                state.client.send(PaperContainerPacketBridge.toBackend(settingsPacket));
+                return true;
+            }
+            if (inventoryAuthority && packet instanceof ClientRecipeBookSeenRecipePacket seenPacket) {
+                synchronized (state.recipes) {
+                    if (state.recipes.knowsRecipe(seenPacket.index()))
+                        state.client.send(PaperContainerPacketBridge.toBackend(seenPacket));
+                }
+                return true;
+            }
+            if (inventoryAuthority && packet instanceof ClientSetBeaconEffectPacket beaconPacket) {
+                if (ownsPaperContainer && state.backendContainerType == ContainerType.BEACON.ordinal())
+                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(beaconPacket));
+                return true;
+            }
+
             if (packet instanceof ClientPlaceRecipePacket recipePacket) {
                 int windowId = Byte.toUnsignedInt(recipePacket.windowId());
                 if (ownsPaperContainer && windowId == state.backendContainerId) {
-                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(recipePacket));
+                    forwardKnownRecipe(state, recipePacket);
                     return true;
                 }
                 if (inventoryAuthority && windowId == 0) {
-                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(recipePacket));
+                    forwardKnownRecipe(state, recipePacket);
                     return true;
                 }
                 if (ownsPaperContainer || inventoryAuthority) return true;
@@ -397,12 +424,16 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             if (!ownsPaperContainer) return false;
             if (packet instanceof ClientClickWindowButtonPacket buttonPacket) {
                 if (buttonPacket.windowId() == state.backendContainerId) {
-                    state.client.send(PaperContainerPacketBridge.toBackend(buttonPacket));
+                    synchronized (state.recipes) {
+                        if (state.backendContainerType != ContainerType.STONECUTTER.ordinal() || state.recipes.catalogueReady())
+                            sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(buttonPacket));
+                    }
                 }
                 return true;
             }
             if (packet instanceof ClientNameItemPacket namePacket) {
-                state.client.send(PaperContainerPacketBridge.toBackend(namePacket));
+                if (state.backendContainerType == ContainerType.ANVIL.ordinal())
+                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(namePacket));
                 return true;
             }
             if (packet instanceof ClientSelectTradePacket) {
@@ -455,14 +486,18 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 || packet instanceof ClientPlaceRecipePacket
                 || packet instanceof ClientNameItemPacket
                 || packet instanceof ClientCreativeInventoryActionPacket
-                || packet instanceof ClientSelectTradePacket;
+                || packet instanceof ClientSelectTradePacket
+                || packet instanceof ClientSetBeaconEffectPacket;
     }
 
     private static boolean isPaperPlayerInventoryClientPacket(ClientPacket packet) {
         if (packet instanceof ClientPlayerDiggingPacket diggingPacket
                 && isPaperInventoryDropPacket(diggingPacket)) return true;
         if (packet instanceof ClientHeldItemChangePacket
-                || packet instanceof ClientCreativeInventoryActionPacket) return true;
+                || packet instanceof ClientCreativeInventoryActionPacket
+                || packet instanceof ClientRecipeBookSeenRecipePacket
+                || packet instanceof ClientSetRecipeBookStatePacket
+                || packet instanceof ClientSetBeaconEffectPacket) return true;
         if (packet instanceof ClientClickWindowPacket click) return click.windowId() == 0;
         if (packet instanceof ClientCloseWindowPacket close) return close.windowId() == 0;
         return packet instanceof ClientPlaceRecipePacket recipe
@@ -1317,6 +1352,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             target.activationInProgress.set(false);
             flushPendingLifecyclePackets(target);
             flushBackendEnvironment(target);
+            flushPaperRecipes(target);
             sendMovement(target);
         }, settle, TimeUnit.MILLISECONDS);
     }
@@ -1724,6 +1760,78 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     packet.getMotionY() * ServerFlag.SERVER_TICKS_PER_SECOND,
                     packet.getMotionZ() * ServerFlag.SERVER_TICKS_PER_SECOND));
         });
+    }
+
+    private void forwardKnownRecipe(BackendSession state, ClientPlaceRecipePacket packet) {
+        synchronized (state.recipes) {
+            if (state.recipes.knowsRecipe(packet.recipeDisplayId())) {
+                sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(packet));
+            }
+        }
+    }
+
+    private boolean capturePaperRecipes(BackendSession state, Packet packet) {
+        if (!config.backendPlayerInventoryAuthorityEnabled) return false;
+        if (!(packet instanceof ClientboundUpdateRecipesPacket
+                || packet instanceof ClientboundRecipeBookAddPacket
+                || packet instanceof ClientboundRecipeBookRemovePacket
+                || packet instanceof ClientboundRecipeBookSettingsPacket
+                || packet instanceof ClientboundPlaceGhostRecipePacket)) return false;
+        synchronized (state.recipes) {
+            try {
+                if (packet instanceof ClientboundPlaceGhostRecipePacket ghost) {
+                    if (canRelayEnvironment(state) && state.recipes.catalogueReady()
+                            && (ghost.getContainerId() == 0 && !state.backendContainerOpen.get()
+                            || state.backendContainerOpen.get() && ghost.getContainerId() == state.backendContainerId)) {
+                        state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(ghost));
+                    }
+                    return true;
+                }
+                ServerPacket.Play translated = switch (packet) {
+                    case ClientboundUpdateRecipesPacket p -> PaperContainerPacketBridge.toFrontend(p);
+                    case ClientboundRecipeBookAddPacket p -> PaperContainerPacketBridge.toFrontend(p);
+                    case ClientboundRecipeBookRemovePacket p -> PaperContainerPacketBridge.toFrontend(p);
+                    case ClientboundRecipeBookSettingsPacket p -> PaperContainerPacketBridge.toFrontend(p);
+                    default -> throw new IllegalStateException("unknown recipe packet");
+                };
+                state.recipes.accept(translated);
+                if (canRelayEnvironment(state)) {
+                    // Replay a complete book after activation; incremental updates
+                    // are applied to the session's cache, not a previous shard's book.
+                    if (!state.recipes.published || packet instanceof ClientboundUpdateRecipesPacket) {
+                        flushPaperRecipes(state);
+                    } else if (packet instanceof ClientboundRecipeBookSettingsPacket
+                            || state.recipes.bookReady()) {
+                        state.frontend.sendPacket(translated);
+                    }
+                }
+            } catch (RuntimeException e) {
+                if (packet instanceof ClientboundUpdateRecipesPacket) state.recipes.invalidateCatalogue();
+                if (packet instanceof ClientboundRecipeBookAddPacket || packet instanceof ClientboundRecipeBookRemovePacket)
+                    state.recipes.invalidateBook();
+                System.err.printf("[gateway] Paper recipe relay failed player=%s shard=%s packet=%s: %s%n",
+                        state.frontend.getUsername(), state.route.shardId(), packet.getClass().getSimpleName(), rootMessage(e));
+                if (canRelayEnvironment(state)) {
+                    try { flushPaperRecipes(state); } catch (RuntimeException ignored) { state.recipes.published = false; }
+                }
+            }
+        }
+        return true;
+    }
+
+    private void flushPaperRecipes(BackendSession state) {
+        if (!config.backendPlayerInventoryAuthorityEnabled) return;
+        synchronized (state.recipes) {
+            if (!canRelayEnvironment(state)) return;
+            state.recipes.published = false;
+            try {
+                for (ServerPacket.Play packet : state.recipes.snapshot()) state.frontend.sendPacket(packet);
+                state.recipes.published = true;
+            } catch (RuntimeException e) {
+                System.err.printf("[gateway] Paper recipe snapshot relay failed player=%s shard=%s: %s%n",
+                        state.frontend.getUsername(), state.route.shardId(), rootMessage(e));
+            }
+        }
     }
 
     private boolean canRelayEnvironment(BackendSession state) {
@@ -2205,6 +2313,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                         }
                     }
                     flushBackendEnvironment(state);
+                    flushPaperRecipes(state);
                     if (state.respawnTransferTarget) {
                         commitRespawnTargetWhenReady(state);
                     } else if (state.commitRequested.get()) {
@@ -2427,6 +2536,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 return;
             }
             if (captureBackendEnvironment(state, packet)) return;
+            if (capturePaperRecipes(state, packet)) return;
             boolean controlling = isControllingSession(state);
             if (isBackendInventoryPacket(packet)) {
                 // Record the response even if semantic authority has just moved.
@@ -2491,6 +2601,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         private final AtomicLong lastBackendInventoryPacketNanos = new AtomicLong();
         private final ConcurrentLinkedQueue<ServerPacket.Play> pendingLifecyclePackets = new ConcurrentLinkedQueue<>();
         private final PaperWorldEnvironment environment = new PaperWorldEnvironment();
+        private final PaperRecipeState recipes = new PaperRecipeState();
         private volatile ClientboundSetHealthPacket pendingHealthPacket;
         private volatile org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode pendingGameMode;
         private volatile ClientboundPlayerAbilitiesPacket pendingAbilitiesPacket;

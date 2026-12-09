@@ -22,6 +22,7 @@ import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.block.Block.Getter.Condition;
 import net.minestom.server.network.packet.server.play.BlockChangePacket;
+import net.minestom.server.network.packet.server.play.BlockEntityDataPacket;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -230,13 +231,21 @@ public final class PaperLiveBlockBridge {
         }
         boolean applied = blockEntityStore.upsert(snapshot);
         if (applied && snapshot.hasSignTextData()) {
+            MeshNodeClient client = shardClient;
+            if (client != null) client.invalidateChunk(shardId, snapshot.dimension(),
+                    Math.floorDiv(snapshot.blockX(), 16), Math.floorDiv(snapshot.blockZ(), 16));
             applySignSnapshot(snapshot);
         }
     }
 
     private void applySignSnapshot(BlockEntitySnapshot snapshot) {
         instances.instance(snapshot.dimension()).scheduleNextTick(inst -> {
+            if (healthMonitor.isUnavailable(snapshot.shardId())
+                    || !snapshot.equals(blockEntityStore.get(snapshot.dimension(), snapshot.blockX(), snapshot.blockY(), snapshot.blockZ()))) return;
+            var chunk = inst.getChunk(Math.floorDiv(snapshot.blockX(), 16), Math.floorDiv(snapshot.blockZ(), 16));
+            if (chunk == null || !chunk.isLoaded()) return;
             Block current = inst.getBlock(snapshot.blockX(), snapshot.blockY(), snapshot.blockZ(), Condition.NONE);
+            if (!current.key().asString().equals(snapshot.type())) return;
             Block updated = ChunkSnapshotApplier.block(current.state(), snapshot);
             inst.setBlock(snapshot.blockX(), snapshot.blockY(), snapshot.blockZ(), updated);
             BlockDelta synthetic = new BlockDelta(
@@ -398,8 +407,9 @@ public final class PaperLiveBlockBridge {
                     for (AppliedBlock state : states) {
                         BlockDelta delta = state.delta();
                         if (!confirmedBlocks.accept(delta)) continue;
-                        inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), state.block());
-                        accepted.add(state);
+                        Block block = withCachedSign(delta, state.block());
+                        inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), block);
+                        accepted.add(new AppliedBlock(delta, block));
                     }
                     for (AppliedBlock state : accepted) sendDirectBlockUpdate(state.delta(), state.block());
                 }
@@ -470,20 +480,33 @@ public final class PaperLiveBlockBridge {
             List<AppliedBlock> safeBlocks = appliedBlocks.stream()
                     .filter(applied -> !healthMonitor.isUnavailable(applied.delta().shardId()))
                     .filter(applied -> confirmedBlocks.accept(applied.delta())).toList();
+            List<AppliedBlock> resolved = new ArrayList<>(safeBlocks.size());
             for (AppliedBlock applied : safeBlocks) {
                 BlockDelta delta = applied.delta();
-                inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), applied.block());
+                Block block = withCachedSign(delta, applied.block());
+                inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), block);
+                resolved.add(new AppliedBlock(delta, block));
             }
-            for (AppliedBlock applied : safeBlocks) {
+            for (AppliedBlock applied : resolved) {
                 sendDirectBlockUpdate(applied.delta(), applied.block());
             }
         });
+    }
+
+    private Block withCachedSign(BlockDelta delta, Block block) {
+        if (!block.key().asString().endsWith("_sign")) return block;
+        BlockEntitySnapshot snapshot = blockEntityStore.get(delta.dimension(), delta.blockX(), delta.y(), delta.blockZ());
+        if (snapshot == null || !delta.shardId().equals(snapshot.shardId())) return block;
+        return ChunkSnapshotApplier.block(block.state(), snapshot);
     }
 
     private void sendDirectBlockUpdate(BlockDelta delta, Block block) {
         int chunkX = Math.floorDiv(delta.blockX(), 16);
         int chunkZ = Math.floorDiv(delta.blockZ(), 16);
         BlockChangePacket packet = new BlockChangePacket(new BlockVec(delta.blockX(), delta.y(), delta.blockZ()), block);
+        BlockEntityDataPacket signPacket = block.key().asString().endsWith("_sign") && block.nbt() != null
+                ? new BlockEntityDataPacket(new BlockVec(delta.blockX(), delta.y(), delta.blockZ()),
+                        block.registry().blockEntityId(), block.nbt()) : null;
         int radiusChunks = Math.max(1, config.streamRadiusChunks + 1);
         int sent = 0;
         for (Player player : instances.instance(delta.dimension()).getPlayers()) {
@@ -493,6 +516,7 @@ public final class PaperLiveBlockBridge {
                 continue;
             }
             player.sendPacket(packet);
+            if (signPacket != null) player.sendPacket(signPacket);
             sent++;
         }
         if (config.paperLiveBlockBridgeDebug) {

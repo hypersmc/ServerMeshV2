@@ -55,6 +55,8 @@ public final class GatewayConfig {
 
     /** Create one private Minecraft protocol session to the authoritative Paper shard for each gateway player. */
     public boolean backendPlayerSessionsEnabled = true;
+    /** Relay the active real Paper session's clock and weather instead of Gateway's clock. */
+    public boolean backendPlayerEnvironmentRelayEnabled = true;
 
     /** Route IDs that provide the v0.2.x private Paper player endpoint. Empty means try every shard. */
     public List<String> backendPlayerSessionShardIds = new ArrayList<>();

@@ -6,36 +6,16 @@ import com.servermesh.common.world.ChunkBiome;
 import com.servermesh.common.world.ChunkBlock;
 import com.servermesh.common.world.ChunkSnapshot;
 
-import net.kyori.adventure.key.Key;
 import net.minestom.server.instance.Chunk;
 import net.minestom.server.instance.LightingChunk;
 import net.minestom.server.instance.block.Block;
-import net.minestom.server.instance.block.BlockHandler;
 import net.minestom.server.instance.generator.GenerationUnit;
-import net.minestom.server.tag.Tag;
 
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class ChunkSnapshotApplier {
-    private static final SignBlockHandler SIGN_HANDLER = new SignBlockHandler();
-    private static final Tag<String> SIGN_COLOR = Tag.String("Color");
-    private static final Tag<Boolean> SIGN_GLOWING_TEXT = Tag.Boolean("GlowingText");
-    private static final Tag<String> SIGN_TEXT_1 = Tag.String("Text1");
-    private static final Tag<String> SIGN_TEXT_2 = Tag.String("Text2");
-    private static final Tag<String> SIGN_TEXT_3 = Tag.String("Text3");
-    private static final Tag<String> SIGN_TEXT_4 = Tag.String("Text4");
-    private static final Collection<Tag<?>> SIGN_BLOCK_ENTITY_TAGS = List.of(
-            SIGN_COLOR,
-            SIGN_GLOWING_TEXT,
-            SIGN_TEXT_1,
-            SIGN_TEXT_2,
-            SIGN_TEXT_3,
-            SIGN_TEXT_4
-    );
-
     private ChunkSnapshotApplier() {
     }
 
@@ -252,7 +232,8 @@ public final class ChunkSnapshotApplier {
 
     public static Block block(String key, BlockEntitySnapshot blockEntity) {
         Block block = block(key);
-        if (blockEntity == null || !blockEntity.hasSignTextData()) {
+        if (blockEntity == null || !blockEntity.hasSignTextData()
+                || !block.key().asString().equals(blockEntity.type())) {
             return block;
         }
         return withSignText(block, blockEntity);
@@ -304,42 +285,9 @@ public final class ChunkSnapshotApplier {
     }
 
     private static Block withSignText(Block block, BlockEntitySnapshot snapshot) {
-        List<String> lines = snapshot.signLines();
-        return block
-                .withHandler(SIGN_HANDLER)
-                .withTag(SIGN_COLOR, snapshot.textColor())
-                .withTag(SIGN_GLOWING_TEXT, snapshot.glowingText())
-                .withTag(SIGN_TEXT_1, signJson(lines, 0))
-                .withTag(SIGN_TEXT_2, signJson(lines, 1))
-                .withTag(SIGN_TEXT_3, signJson(lines, 2))
-                .withTag(SIGN_TEXT_4, signJson(lines, 3));
-    }
-
-    private static String signJson(List<String> lines, int index) {
-        String text = index < lines.size() && lines.get(index) != null ? lines.get(index) : "";
-        return "{\"text\":\"" + jsonEscape(text) + "\"}";
-    }
-
-    private static String jsonEscape(String value) {
-        StringBuilder builder = new StringBuilder(value.length() + 16);
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '\\' -> builder.append("\\\\");
-                case '"' -> builder.append("\\\"");
-                case '\n' -> builder.append("\\n");
-                case '\r' -> builder.append("\\r");
-                case '\t' -> builder.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        builder.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        builder.append(c);
-                    }
-                }
-            }
-        }
-        return builder.toString();
+        // Registry block-entity IDs and full NBT are handled by Minestom.
+        // Do not install a handler filtering the payload down to obsolete tags.
+        return block.withNbt(SignClientNbt.encode(snapshot));
     }
 
     private static Map<Long, BlockEntitySnapshot> blockEntitiesByPosition(ChunkSnapshot snapshot) {
@@ -391,20 +339,4 @@ public final class ChunkSnapshotApplier {
         task.run();
     }
 
-    private static final class SignBlockHandler implements BlockHandler {
-        @Override
-        public Collection<Tag<?>> getBlockEntityTags() {
-            return SIGN_BLOCK_ENTITY_TAGS;
-        }
-
-        @Override
-        public byte getBlockEntityAction() {
-            return 9;
-        }
-
-        @Override
-        public Key getKey() {
-            return Key.key("minecraft", "sign");
-        }
-    }
 }

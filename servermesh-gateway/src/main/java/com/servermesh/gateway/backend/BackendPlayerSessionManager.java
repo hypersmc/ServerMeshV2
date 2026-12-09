@@ -1293,6 +1293,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             if (!isActiveSession(target) || target.closing.get()) return;
             target.activationInProgress.set(false);
             flushPendingLifecyclePackets(target);
+            flushBackendEnvironment(target);
             sendMovement(target);
         }, settle, TimeUnit.MILLISECONDS);
     }
@@ -1700,6 +1701,34 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     packet.getMotionY() * ServerFlag.SERVER_TICKS_PER_SECOND,
                     packet.getMotionZ() * ServerFlag.SERVER_TICKS_PER_SECOND));
         });
+    }
+
+    private boolean canRelayEnvironment(BackendSession state) {
+        return isControllingSession(state) && state.ready.get() && state.verified.get()
+                && !state.closing.get() && !state.activationInProgress.get()
+                && !healthMonitor.isUnavailable(state.route.shardId())
+                && state.frontend.isOnline()
+                && state.dimension.equals(playerDimensions.dimension(state.frontend));
+    }
+
+    private boolean captureBackendEnvironment(BackendSession state, Packet packet) {
+        if (!config.backendPlayerEnvironmentRelayEnabled) return false;
+        synchronized (state.environment) {
+            ServerPacket.Play translated = state.environment.accept(packet);
+            if (translated == null) return false;
+            if (canRelayEnvironment(state)) state.frontend.sendPacket(translated);
+            return true;
+        }
+    }
+
+    private void flushBackendEnvironment(BackendSession state) {
+        if (!config.backendPlayerEnvironmentRelayEnabled) return;
+        synchronized (state.environment) {
+            if (!canRelayEnvironment(state)) return;
+            for (ServerPacket.Play packet : state.environment.snapshot()) {
+                state.frontend.sendPacket(packet);
+            }
+        }
     }
 
     private boolean relayOrQueueBackendCoreStatePacket(BackendSession state, Packet packet, boolean controlling) {
@@ -2152,6 +2181,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                                     + response.shardId() + " (" + simpleClassName(response.bukkitClass()) + ")"));
                         }
                     }
+                    flushBackendEnvironment(state);
                     if (state.respawnTransferTarget) {
                         commitRespawnTargetWhenReady(state);
                     } else if (state.commitRequested.get()) {
@@ -2373,6 +2403,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 handleBackendTeleport(state, session, positionPacket);
                 return;
             }
+            if (captureBackendEnvironment(state, packet)) return;
             boolean controlling = isControllingSession(state);
             if (isBackendInventoryPacket(packet)) {
                 // Record the response even if semantic authority has just moved.
@@ -2436,6 +2467,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         private final AtomicLong lastPaperInventoryActionNanos = new AtomicLong();
         private final AtomicLong lastBackendInventoryPacketNanos = new AtomicLong();
         private final ConcurrentLinkedQueue<ServerPacket.Play> pendingLifecyclePackets = new ConcurrentLinkedQueue<>();
+        private final PaperWorldEnvironment environment = new PaperWorldEnvironment();
         private volatile ClientboundSetHealthPacket pendingHealthPacket;
         private volatile org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode pendingGameMode;
         private volatile ClientboundPlayerAbilitiesPacket pendingAbilitiesPacket;

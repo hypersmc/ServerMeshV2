@@ -173,6 +173,11 @@ public final class GatewayDimensionInstances {
         // handled narrowly around refresh/handoff ordering, not by disabling lighting.
         instance.setChunkSupplier(LightingChunk::new);
         instance.enableAutoChunkLoad(true);
+        // Paper supplies periodic time updates per controlling session. Do not
+        // broadcast a competing Minestom time packet to every mesh player.
+        if (config.backendPlayerSessionsEnabled && config.backendPlayerEnvironmentRelayEnabled) {
+            instance.setTimeSynchronizationTicks(0);
+        }
         System.out.println("[gateway] created client mesh instance for dimension " + dimension
                 + " using Minestom dimension type " + dimensionTypeName(dimensionType));
         return instance;

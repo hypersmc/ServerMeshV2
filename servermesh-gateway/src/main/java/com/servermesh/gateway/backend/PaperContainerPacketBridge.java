@@ -58,6 +58,13 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.S
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRecipeBookChangeSettingsPacket;
 import org.geysermc.mcprotocollib.protocol.data.game.recipe.display.RecipeDisplayEntry;
 
+import net.minestom.server.network.packet.client.play.ClientWindowSlotStatePacket;
+import net.minestom.server.network.packet.server.play.BlockActionPacket;
+import net.minestom.server.network.packet.server.play.WorldEventPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerSlotStateChangedPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockEventPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelEventPacket;
+
 import java.util.function.Function;
 import java.util.OptionalInt;
 
@@ -150,6 +157,18 @@ final class PaperContainerPacketBridge {
 
     static ServerboundPlayerActionPacket toBackend(ClientPlayerDiggingPacket packet) {
         return decodeBackend(packet, ClientPlayerDiggingPacket.SERIALIZER, ServerboundPlayerActionPacket::new);
+    }
+
+    static ServerboundContainerSlotStateChangedPacket toBackend(ClientWindowSlotStatePacket packet) {
+        return new ServerboundContainerSlotStateChangedPacket(packet.slot(), packet.windowId(), packet.newState());
+    }
+
+    static BlockActionPacket toFrontend(ClientboundBlockEventPacket packet) {
+        return decodeFrontend(packet, BlockActionPacket.SERIALIZER);
+    }
+
+    static WorldEventPacket toFrontend(ClientboundLevelEventPacket packet) {
+        return decodeFrontend(packet, WorldEventPacket.SERIALIZER);
     }
 
     static ServerboundSetBeaconPacket toBackend(ClientSetBeaconEffectPacket packet) {

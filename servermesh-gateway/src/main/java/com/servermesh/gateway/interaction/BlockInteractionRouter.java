@@ -490,6 +490,15 @@ public final class BlockInteractionRouter implements AutoCloseable {
             return;
         }
 
+        // Use the real Paper player for item-sensitive interactions. Do not
+        // fall through to a fake block placement when the native action is denied.
+        if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled
+                && !player.isSneaking() && NativeBlockUsePolicy.utility(clickedBlock.key().asString(), heldItemKey(player, packet.hand()))) {
+            if (packet.hand() == PlayerHand.OFF) return;
+            routeLocalNativeUse(player, packet, clickedPosition, clickedBlock);
+            return;
+        }
+
         if (!player.isSneaking() && isSimpleInteractableBlock(clickedBlock)) {
             if (!isWithinInteractionReach(player, clickedPosition)) {
                 resendCurrentBlock(player, clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ());
@@ -526,6 +535,12 @@ public final class BlockInteractionRouter implements AutoCloseable {
         if (!canPlaceBlocks(player)) {
             resendCurrentBlock(player, clickedPosition.blockX(), clickedPosition.blockY(), clickedPosition.blockZ());
             sendActionBar(player, Component.text("Mesh block place denied: " + blockEditDenyReason(player)));
+            return;
+        }
+
+        if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled
+                && !player.isSneaking() && NativeBlockUsePolicy.placement(heldItemKey(player, packet.hand()))) {
+            routeLocalNativeUse(player, packet, clickedPosition, clickedBlock);
             return;
         }
 
@@ -832,6 +847,27 @@ public final class BlockInteractionRouter implements AutoCloseable {
             return BlockFace.valueOf("TOP");
         } catch (IllegalArgumentException ignored) {
             return BlockFace.NORTH;
+        }
+    }
+
+    private String heldItemKey(Player player, PlayerHand hand) {
+        ItemStack item = player.getEquipment(hand == PlayerHand.OFF ? EquipmentSlot.OFF_HAND : EquipmentSlot.MAIN_HAND);
+        return item == null || item.isAir() ? "" : item.material().key().asString();
+    }
+
+    private void routeLocalNativeUse(Player player, ClientPlayerBlockPlacementPacket packet,
+                                     BlockVec clicked, Block clickedState) {
+        String dimension = playerDimensions.dimension(player);
+        BlockVec adjacent = clicked.relative(packet.blockFace());
+        String active = paperInventoryShard.apply(player.getUuid());
+        String clickedOwner = ownerShardId(dimension, clicked.blockX(), clicked.blockZ());
+        String adjacentOwner = ownerShardId(dimension, adjacent.blockX(), adjacent.blockZ());
+        if (!isWithinInteractionReach(player, clicked) || clickedState.isAir()
+                || !NativeBlockUsePolicy.local(active, clickedOwner, adjacentOwner)
+                || !config.backendPlayerContainerRelayEnabled || !nativeContainerOpener.open(player, clickedOwner, packet)) {
+            resendCurrentBlock(player, clicked.blockX(), clicked.blockY(), clicked.blockZ());
+            resendCurrentBlock(player, adjacent.blockX(), adjacent.blockY(), adjacent.blockZ());
+            sendActionBar(player, Component.text("Mesh native block use requires local Paper authority"));
         }
     }
 

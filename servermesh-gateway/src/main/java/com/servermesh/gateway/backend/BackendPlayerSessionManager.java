@@ -107,6 +107,12 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.Clientbound
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookSettingsPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundPlaceGhostRecipePacket;
 
+import net.minestom.server.network.packet.client.play.ClientWindowSlotStatePacket;
+import net.minestom.server.instance.block.Block;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockEventPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelEventPacket;
+import org.geysermc.mcprotocollib.protocol.data.game.level.event.LevelEventType;
+
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -421,6 +427,15 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 if (ownsPaperContainer || inventoryAuthority) return true;
             }
 
+            if (inventoryAuthority && packet instanceof ClientWindowSlotStatePacket slotPacket) {
+                if (ownsPaperContainer && state.backendContainerType == ContainerType.CRAFTER_3x3.ordinal()
+                        && slotPacket.windowId() == state.backendContainerId
+                        && slotPacket.slot() >= 0 && slotPacket.slot() < 9) {
+                    sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(slotPacket));
+                }
+                return true;
+            }
+
             if (!ownsPaperContainer) return false;
             if (packet instanceof ClientClickWindowButtonPacket buttonPacket) {
                 if (buttonPacket.windowId() == state.backendContainerId) {
@@ -487,7 +502,8 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 || packet instanceof ClientNameItemPacket
                 || packet instanceof ClientCreativeInventoryActionPacket
                 || packet instanceof ClientSelectTradePacket
-                || packet instanceof ClientSetBeaconEffectPacket;
+                || packet instanceof ClientSetBeaconEffectPacket
+                || packet instanceof ClientWindowSlotStatePacket;
     }
 
     private static boolean isPaperPlayerInventoryClientPacket(ClientPacket packet) {
@@ -497,7 +513,8 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 || packet instanceof ClientCreativeInventoryActionPacket
                 || packet instanceof ClientRecipeBookSeenRecipePacket
                 || packet instanceof ClientSetRecipeBookStatePacket
-                || packet instanceof ClientSetBeaconEffectPacket) return true;
+                || packet instanceof ClientSetBeaconEffectPacket
+                || packet instanceof ClientWindowSlotStatePacket) return true;
         if (packet instanceof ClientClickWindowPacket click) return click.windowId() == 0;
         if (packet instanceof ClientCloseWindowPacket close) return close.windowId() == 0;
         return packet instanceof ClientPlaceRecipePacket recipe
@@ -1834,6 +1851,31 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         }
     }
 
+    /** Relay only position-scoped utility effects from this player's controlling Paper connection. */
+    private boolean relayLocalBlockEffects(BackendSession state, Packet packet) {
+        try {
+            if (packet instanceof ClientboundBlockEventPacket event && event.getBlockId() == Block.NOTE_BLOCK.id()) {
+                var pos = event.getPosition();
+                if (canRelayEnvironment(state) && state.route.bounds().containsBlock(pos.getX(), pos.getZ()))
+                    state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(event));
+                return true;
+            }
+            if (packet instanceof ClientboundLevelEventPacket event
+                    && (event.getEvent() == LevelEventType.SOUND_PLAY_JUKEBOX_SONG
+                        || event.getEvent() == LevelEventType.SOUND_STOP_JUKEBOX_SONG)) {
+                var pos = event.getPosition();
+                if (canRelayEnvironment(state) && state.route.bounds().containsBlock(pos.getX(), pos.getZ()))
+                    state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(event));
+                return true;
+            }
+        } catch (RuntimeException e) {
+            System.err.printf("[gateway] local block effect relay failed player=%s shard=%s: %s%n",
+                    state.frontend.getUsername(), state.route.shardId(), rootMessage(e));
+            return true;
+        }
+        return false;
+    }
+
     private boolean canRelayEnvironment(BackendSession state) {
         return isControllingSession(state) && state.ready.get() && state.verified.get()
                 && !state.closing.get() && !state.activationInProgress.get()
@@ -2537,6 +2579,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
             }
             if (captureBackendEnvironment(state, packet)) return;
             if (capturePaperRecipes(state, packet)) return;
+            if (relayLocalBlockEffects(state, packet)) return;
             boolean controlling = isControllingSession(state);
             if (isBackendInventoryPacket(packet)) {
                 // Record the response even if semantic authority has just moved.

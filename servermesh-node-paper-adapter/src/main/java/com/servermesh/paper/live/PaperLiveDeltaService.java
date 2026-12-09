@@ -17,6 +17,9 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.plugin.Plugin;
 
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
@@ -34,6 +37,20 @@ public final class PaperLiveDeltaService {
     private final BiConsumer<Integer, Integer> chunkDirtyMarker;
     private final AtomicLong blockDeltaSequence = new AtomicLong();
     private final AtomicLong blockEntityDeltaSequence = new AtomicLong();
+    private record PhysicsPosition(int x, int y, int z) {}
+    private static final int PHYSICS_QUEUE_LIMIT = 8192;
+    private static final int PHYSICS_TICK_BUDGET = 512;
+    private static final int[][] PHYSICS_NEIGHBORS = {{0,0,0},{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    // Physics events and scheduled drains run on Paper's primary thread.
+    private final LinkedHashSet<PhysicsPosition> pendingPhysics = new LinkedHashSet<>();
+    private boolean physicsDrainScheduled;
+    private long lastPhysicsOverflowMillis;
+    private final Map<PhysicsPosition, String> recentPublishedStates = java.util.Collections.synchronizedMap(
+            new LinkedHashMap<>(16384, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<PhysicsPosition, String> eldest) {
+                    return size() > 16384;
+                }
+            });
 
     public PaperLiveDeltaService(
             Plugin plugin,
@@ -103,6 +120,61 @@ public final class PaperLiveDeltaService {
         }
     }
 
+    /**
+     * Capture final authoritative states after vanilla physics. Coalesce bursts
+     * per position and never load chunks or publish outside local ownership.
+     */
+    public void schedulePhysicsNeighborhood(org.bukkit.block.Block block) {
+        if (block == null || !config().liveBlockDeltasEnabled || block.getWorld() != world()) return;
+        for (int[] offset : PHYSICS_NEIGHBORS) {
+            queuePhysicsPosition(block.getX() + offset[0], block.getY() + offset[1], block.getZ() + offset[2]);
+        }
+    }
+
+    private void queuePhysicsPosition(int x, int y, int z) {
+        if (!config().ownsBlockStrict(x, z) || y < world().getMinHeight() || y >= world().getMaxHeight()) return;
+        PhysicsPosition pos = new PhysicsPosition(x, y, z);
+        if (!pendingPhysics.contains(pos) && pendingPhysics.size() >= PHYSICS_QUEUE_LIMIT) {
+            long now = System.currentTimeMillis();
+            if (now - lastPhysicsOverflowMillis >= 10000L) {
+                lastPhysicsOverflowMillis = now;
+                plugin.getLogger().warning("physics delta queue saturated; excess updates will require chunk refresh");
+            }
+            return;
+        }
+        pendingPhysics.add(pos);
+        if (!physicsDrainScheduled) {
+            physicsDrainScheduled = true;
+            Bukkit.getScheduler().runTask(plugin, this::drainPhysics);
+        }
+    }
+
+    private void drainPhysics() {
+        physicsDrainScheduled = false;
+        if (!config().liveBlockDeltasEnabled) {
+            pendingPhysics.clear();
+            return;
+        }
+        World world = world();
+        var iterator = pendingPhysics.iterator();
+        int remaining = PHYSICS_TICK_BUDGET;
+        while (iterator.hasNext() && remaining-- > 0) {
+            PhysicsPosition pos = iterator.next();
+            iterator.remove();
+            if (!config().ownsBlockStrict(pos.x(), pos.z())
+                    || !world.isChunkLoaded(Math.floorDiv(pos.x(), 16), Math.floorDiv(pos.z(), 16))) continue;
+            org.bukkit.block.Block current = world.getBlockAt(pos.x(), pos.y(), pos.z());
+            String state = blockDataKey(current);
+            if (state.equals(recentPublishedStates.get(pos))) continue;
+            markChunkDirty(Math.floorDiv(pos.x(), 16), Math.floorDiv(pos.z(), 16));
+            publishBlockDelta(pos.x(), pos.y(), pos.z(), state, "paper-native-physics");
+        }
+        if (!pendingPhysics.isEmpty() && !physicsDrainScheduled) {
+            physicsDrainScheduled = true;
+            Bukkit.getScheduler().runTask(plugin, this::drainPhysics);
+        }
+    }
+
     public void schedulePhysicsResync(int x, int y, int z, String reason) {
         PaperNodeConfig config = config();
         if (!config.liveBlockDeltasEnabled) {
@@ -112,6 +184,10 @@ public final class PaperLiveDeltaService {
         for (int delay : delays) {
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 World world = world();
+                if (y >= world.getMinHeight() && y < world.getMaxHeight()
+                        && world.isChunkLoaded(Math.floorDiv(x, 16), Math.floorDiv(z, 16))) {
+                    schedulePhysicsNeighborhood(world.getBlockAt(x, y, z));
+                }
                 for (int yy = Math.max(world.getMinHeight(), y - 8); yy <= Math.min(world.getMaxHeight() - 1, y + 2); yy++) {
                     org.bukkit.block.Block current = world.getBlockAt(x, yy, z);
                     if (!config().ownsBlockStrict(current.getX(), current.getZ())) continue;
@@ -225,6 +301,8 @@ public final class PaperLiveDeltaService {
         );
         boolean sent = config.liveBlockDeltasEnabled && transport != null
                 && transport.push(MeshNodeEndpoints.BLOCK_DELTA, delta);
+        if (sent) recentPublishedStates.put(new PhysicsPosition(blockX, y, blockZ), materialKey);
+        else recentPublishedStates.remove(new PhysicsPosition(blockX, y, blockZ));
         if (config.liveBlockDeltasDebug) {
             plugin.getLogger().info("live block delta " + (sent ? "sent" : "dropped") + " "
                     + materialKey + " at " + blockX + "," + y + "," + blockZ + " reason=" + reason);

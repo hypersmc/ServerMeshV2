@@ -355,7 +355,10 @@ public final class BlockMutationService {
             return BlockFace.UP;
         }
         try {
-            return BlockFace.valueOf(raw.toUpperCase(Locale.ROOT));
+            String name = raw.toUpperCase(Locale.ROOT);
+            if (name.equals("TOP")) name = "UP";
+            if (name.equals("BOTTOM")) name = "DOWN";
+            return BlockFace.valueOf(name);
         } catch (Exception ignored) {
             return BlockFace.UP;
         }
@@ -371,6 +374,10 @@ public final class BlockMutationService {
 
     private static BlockFace directionalPlacementFace(Material material, BlockFace clickedFace, BlockFace horizontal) {
         String name = material.name();
+        if (name.equals("HOPPER")) {
+            BlockFace output = clickedFace.getOppositeFace();
+            return output == BlockFace.UP ? BlockFace.DOWN : output;
+        }
         if (clickedFace != BlockFace.UP && clickedFace != BlockFace.DOWN) {
             if (name.contains("WALL_")
                     || name.endsWith("_WALL_SIGN")

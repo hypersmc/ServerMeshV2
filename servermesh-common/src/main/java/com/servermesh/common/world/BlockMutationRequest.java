@@ -35,6 +35,8 @@ public record BlockMutationRequest(
 ) {
     public static final String BREAK = "BREAK";
     public static final String PLACE = "PLACE";
+    /** Read-only final state capture following native Paper use; never mutates gameplay. */
+    public static final String CAPTURE_NATIVE_STATE = "CAPTURE_NATIVE_STATE";
     /** Right-click/use an existing block, for example lever/button/door/trapdoor/fence gate. */
     public static final String INTERACT = "INTERACT";
 

@@ -563,25 +563,30 @@ public final class MeshGatewayServer {
     }
 
     private static void registerOptionalSpecialMenuPacketBridges() {
+        registerOptionalSpecialMenuPacketBridges(MinecraftServer.getPacketListenerManager());
+    }
+
+    static void registerOptionalSpecialMenuPacketBridges(PacketListenerManager manager) {
         // Minestom only emits PlayerPacketEvent for packets that have a registered listener.
         // Some special menu packets (notably enchant/stonecutter button clicks and beacon
         // effect selection in certain snapshots) have no default listener, which means the
         // ServerMesh packet observer never sees the user's menu action. Install no-op play
         // listeners only when Minestom has none, so we do not replace real built-in behavior.
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientClickWindowButtonPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientEntityActionPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientPlayerCommandPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientAnimationPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientSwingArmPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientInteractEntityPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientClickWindowButtonPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientWindowSlotStatePacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientRecipeBookSeenRecipePacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientEntityActionPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientPlayerCommandPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientAnimationPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientSwingArmPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientInteractEntityPacket");
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void registerOptionalNoopPlayListener(String packetClassName) {
+    private static void registerOptionalNoopPlayListener(PacketListenerManager manager, String packetClassName) {
         try {
             Class packetClass = Class.forName(packetClassName);
-            PacketListenerManager manager = MinecraftServer.getPacketListenerManager();
             if (hasPlayListener(manager, packetClass)) {
                 return;
             }

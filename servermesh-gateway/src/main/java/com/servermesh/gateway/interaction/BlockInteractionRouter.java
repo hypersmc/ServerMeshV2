@@ -506,7 +506,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
         if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled
                 && !player.isSneaking() && NativeBlockUsePolicy.utility(clickedBlock.key().asString(), heldItemKey(player, packet.hand()))) {
             if (packet.hand() == PlayerHand.OFF) return;
-            routeLocalNativeUse(player, packet, clickedPosition, clickedBlock);
+            routeLocalNativeUse(player, packet, clickedPosition, clickedBlock, false);
             return;
         }
 
@@ -551,7 +551,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
 
         if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled
                 && !player.isSneaking() && NativeBlockUsePolicy.placement(heldItemKey(player, packet.hand()))) {
-            routeLocalNativeUse(player, packet, clickedPosition, clickedBlock);
+            routeLocalNativeUse(player, packet, clickedPosition, clickedBlock, true);
             return;
         }
 
@@ -867,7 +867,7 @@ public final class BlockInteractionRouter implements AutoCloseable {
     }
 
     private void routeLocalNativeUse(Player player, ClientPlayerBlockPlacementPacket packet,
-                                     BlockVec clicked, Block clickedState) {
+                                     BlockVec clicked, Block clickedState, boolean placement) {
         String dimension = playerDimensions.dimension(player);
         BlockVec adjacent = clicked.relative(packet.blockFace());
         String active = paperInventoryShard.apply(player.getUuid());
@@ -880,11 +880,12 @@ public final class BlockInteractionRouter implements AutoCloseable {
             sendActionBar(player, Component.text("Mesh native block use requires local Paper authority"));
             return;
         }
+        BlockVec capture = placement ? placedBlockPosition(clicked, packet.blockFace(), clickedState) : clicked;
         deferPrediction(player, packet.sequence());
         boolean sent = nativeBlockUseSender.send(player, clickedOwner, packet, accepted -> {
             if (!player.isOnline()) return;
             if (accepted) {
-                acknowledge(player, packet.sequence());
+                reconcileNativeUse(player, dimension, clickedOwner, capture, clicked, adjacent, packet.sequence());
             } else {
                 MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
                     if (!player.isOnline()) return;
@@ -901,6 +902,49 @@ public final class BlockInteractionRouter implements AutoCloseable {
             resendCurrentBlock(player, adjacent.blockX(), adjacent.blockY(), adjacent.blockZ());
             acknowledge(player, packet.sequence());
             sendActionBar(player, Component.text("Mesh native block use unavailable"));
+        }
+    }
+
+    /** The vanilla ACK is a processing barrier, not a versioned state barrier. */
+    private void reconcileNativeUse(Player player, String dimension, String shardId, BlockVec capture,
+                                    BlockVec clicked, BlockVec adjacent, int clientSequence) {
+        Runnable failed = () -> MinecraftServer.getSchedulerManager().scheduleNextTick(() -> {
+            if (!player.isOnline()) return;
+            if (dimension.equals(playerDimensions.dimension(player))) {
+                resendCurrentBlock(player, clicked.blockX(), clicked.blockY(), clicked.blockZ());
+                resendCurrentBlock(player, adjacent.blockX(), adjacent.blockY(), adjacent.blockZ());
+            }
+            acknowledge(player, clientSequence);
+        });
+        Runnable readback = () -> {
+            if (!player.isOnline()) return;
+            try {
+                var route = directory.byId(dimension, shardId);
+                if (route.isEmpty() || !shardId.equals(paperInventoryShard.apply(player.getUuid()))) {
+                    failed.run();
+                    return;
+                }
+                var request = new BlockMutationRequest(player.getUuid(), sequence.incrementAndGet(),
+                        BlockMutationRequest.CAPTURE_NATIVE_STATE, dimension,
+                        capture.blockX(), capture.blockY(), capture.blockZ(), "", "",
+                        0f, 0f, 0f, 0f, false, false, false);
+                var response = shardClient.mutateBlock(route.get(), request);
+                PaperLiveBlockBridge bridge = doorInteractionBridge;
+                if (!response.ok() || bridge == null || !bridge.reconcileMutation(shardId, dimension,
+                        capture.blockX(), capture.blockY(), capture.blockZ(), response.authoritativeBlocks(),
+                        player, () -> acknowledge(player, clientSequence))) {
+                    failed.run();
+                }
+            } catch (Exception e) {
+                System.err.printf("[gateway] native state readback failed player=%s shard=%s: %s%n",
+                        player.getUsername(), shardId, e.getMessage());
+                failed.run();
+            }
+        };
+        try {
+            submitOrderedMutation(player, readback, failed);
+        } catch (RuntimeException e) {
+            failed.run();
         }
     }
 

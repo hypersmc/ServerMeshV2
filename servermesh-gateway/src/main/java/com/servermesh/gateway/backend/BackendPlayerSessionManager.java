@@ -115,7 +115,6 @@ import org.geysermc.mcprotocollib.protocol.data.game.level.event.LevelEventType;
 
 import net.minestom.server.coordinate.BlockVec;
 import net.minestom.server.network.packet.client.play.ClientPlayerBlockPlacementPacket;
-import net.minestom.server.network.packet.server.play.BlockChangePacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundBlockChangedAckPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockUpdatePacket;
 import java.util.function.Consumer;
@@ -517,22 +516,14 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         }
     }
 
-    private record PendingNativeUse(BlockVec clicked, BlockVec adjacent, Consumer<Boolean> completion) {
-        boolean matches(int x, int y, int z) {
-            return same(clicked, x, y, z) || same(adjacent, x, y, z);
-        }
-        private static boolean same(BlockVec pos, int x, int y, int z) {
-            return pos.blockX() == x && pos.blockY() == y && pos.blockZ() == z;
-        }
-    }
+    private record PendingNativeUse(Consumer<Boolean> completion) {}
 
     /** Keep the public prediction pending until the native Paper connection acknowledges it. */
     public boolean sendNativeBlockUse(Player player, String ownerShard, ClientPlayerBlockPlacementPacket packet,
                                       Consumer<Boolean> completion) {
         BackendSession state = nativeUseSession(player, ownerShard);
         if (state == null || packet == null || state.pendingNativeUses.size() >= 128) return false;
-        BlockVec clicked = packet.blockPosition().asBlockVec();
-        PendingNativeUse pending = new PendingNativeUse(clicked, clicked.relative(packet.blockFace()), completion);
+        PendingNativeUse pending = new PendingNativeUse(completion);
         int sequence = packet.sequence();
         if (state.pendingNativeUses.putIfAbsent(sequence, pending) != null) return false;
         try {
@@ -550,17 +541,10 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
     }
 
     private boolean handleNativeUseResponse(BackendSession state, Packet packet) {
-        if (packet instanceof ClientboundBlockUpdatePacket update) {
-            var entry = update.getEntry();
-            var pos = entry.getPosition();
-            if (canRelayEnvironment(state) && state.route.bounds().containsBlock(pos.getX(), pos.getZ())
-                    && state.pendingNativeUses.values().stream().anyMatch(p -> p.matches(pos.getX(), pos.getY(), pos.getZ()))) {
-                // Correct only the requesting client's prediction. Shared world
-                // state is still owned by the versioned TCP block delta stream.
-                state.frontend.sendPacket(new BlockChangePacket(new BlockVec(pos.getX(), pos.getY(), pos.getZ()), entry.getBlock()));
-            }
-            return true;
-        }
+        // Native ACK only marks processing complete. The versioned readback
+        // performed by the router supplies the client-facing state, so never
+        // mix unversioned private-session corrections into that stream.
+        if (packet instanceof ClientboundBlockUpdatePacket) return true;
         if (packet instanceof ClientboundBlockChangedAckPacket ack) {
             for (var entry : state.pendingNativeUses.headMap(ack.getSequence(), true).entrySet()) {
                 if (state.pendingNativeUses.remove(entry.getKey(), entry.getValue())) {

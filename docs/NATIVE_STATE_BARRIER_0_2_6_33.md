@@ -1,0 +1,17 @@
+# 0.2.6.33 — native block-state barrier and Crafter packet registration
+
+The user confirmed .32 jukebox music and note-block sound work. Crafter disabling remained inoperative, and stair/redstone state changes still had prediction artifacts.
+
+## Root causes and changes
+
+- Pinned Minestom's PacketListenerManager has no listener for ClientWindowSlotStatePacket. Its processClientPacket method returns before emitting PlayerPacketEvent when the listener is absent. Consequently the .31 native forwarding handler never saw the Crafter action. Add the packet to the existing optional no-op play listener registration, without replacing an existing listener. Also register ClientRecipeBookSeenRecipePacket, which is absent in the pinned default listener list.
+- Native Paper's private protocol ACK confirms action processing, not completion of the independent mesh TCP state stream. After receiving that ACK, request a compact final state capture centered on the clicked block (utility use) or predicted placement target (placement). The capture is read-only with respect to gameplay, runs on the Paper main thread, requires a controlling local player in the same world within 10 blocks, and reads only loaded owned blocks. It returns up to seven versioned states (center and six face neighbors) via the existing mutation RPC; the normal live delta publisher shares the same version sequence. The gateway applies validated results through the existing mutation reconciler and acknowledges on the instance tick after state correction. No re-execution of the original action.
+- Stop forwarding unversioned single-block corrections from the private protocol, which could race the authoritative versioned stream. Native ACK tracking and timeout remain.
+- Apply Paper-owned block deltas with Minestom neighbor recalculation disabled. Paper remains the world-state authority.
+- Preserve .32 jukebox and note-block behavior and existing Crafter authoritative readback.
+
+## Limits
+The state capture adds a local RPC to each acknowledged native utility/placement action and may increase latency/transport load. It captures immediate face neighbors, not every distant or delayed redstone/piston transition; those continue on the live physics stream. It does not solve cross-shard redstone or guarantee zero flicker under packet loss, chunk replacement, or backend handoff. On failure, gateway resends its current clicked/adjacent cache state and completes prediction; that cache may be stale. The native action itself is never retried. The Crafter listener bug is proven from source; actual in-game slot behavior still needs confirmation. No changes to minecarts, sneaking placement, or off-hand utility routing.
+
+## Test
+Deploy matching Gateway and both Paper JARs. Startup should log the registered observer bridge for ClientWindowSlotStatePacket. Open Crafter, empty cursor and empty matrix slot, click to disable and re-enable, reopen and inspect persistence. Gateway should log native crafter toggle and readback. Test normal/upside-down stair corners, rapid wire/hopper/piston placement, lever and repeater changes, and compare actual Paper state if a display discrepancy remains. Regression-test doors, gates, jukebox, note block and inventory. Unit tests cover listener registration without overriding native listeners, seven-state reconciliation and stale-delta fencing. CI and live validation are separate.

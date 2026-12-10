@@ -408,7 +408,7 @@ public final class PaperLiveBlockBridge {
                         BlockDelta delta = state.delta();
                         if (!confirmedBlocks.accept(delta)) continue;
                         Block block = withCachedSign(delta, state.block());
-                        inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), block);
+                        ((InstanceContainer) inst).setBlock(delta.blockX(), delta.y(), delta.blockZ(), block, false);
                         accepted.add(new AppliedBlock(delta, block));
                     }
                     for (AppliedBlock state : accepted) sendDirectBlockUpdate(state.delta(), state.block());
@@ -484,7 +484,7 @@ public final class PaperLiveBlockBridge {
             for (AppliedBlock applied : safeBlocks) {
                 BlockDelta delta = applied.delta();
                 Block block = withCachedSign(delta, applied.block());
-                inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), block);
+                ((InstanceContainer) inst).setBlock(delta.blockX(), delta.y(), delta.blockZ(), block, false);
                 resolved.add(new AppliedBlock(delta, block));
             }
             for (AppliedBlock applied : resolved) {

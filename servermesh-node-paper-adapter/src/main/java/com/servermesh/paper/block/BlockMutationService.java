@@ -126,6 +126,9 @@ public final class BlockMutationService {
     }
 
     public BlockMutationResponse mutate(BlockMutationRequest request) {
+        if (request != null && BlockMutationRequest.CAPTURE_NATIVE_STATE.equals(request.action())) {
+            return captureNativeState(request);
+        }
         BlockMutationResponse result = mutateInternal(request);
         if (result.ok() || request == null || request.playerId() == null || request.includeSnapshot()
                 || !config().dimension.equals(request.dimension())
@@ -146,6 +149,36 @@ public final class BlockMutationService {
                 || blocks.getFirst().getY() != request.y() || blocks.getFirst().getZ() != request.blockZ()) return result;
         return new BlockMutationResponse(false, result.message(), result.snapshot(),
                 publishStates("mesh-mutation-rejected", blocks.toArray(org.bukkit.block.Block[]::new)));
+    }
+
+    /** Read final states on Paper's primary thread, with the same version fence as live deltas. */
+    private BlockMutationResponse captureNativeState(BlockMutationRequest request) {
+        if (request.playerId() == null || !controllingBackendPlayer.test(request.playerId())
+                || !config().dimension.equals(request.dimension())
+                || !config().ownsBlockStrict(request.blockX(), request.blockZ())) {
+            return BlockMutationResponse.fail("native state capture requires controlling local player");
+        }
+        World world = world();
+        var player = Bukkit.getPlayer(request.playerId());
+        if (player == null || !player.isOnline() || player.getWorld() != world
+                || player.getLocation().distanceSquared(new Location(world,
+                    request.blockX() + 0.5, request.y() + 0.5, request.blockZ() + 0.5)) > 100.0) {
+            return BlockMutationResponse.fail("native state capture outside player vicinity");
+        }
+        if (request.y() < world.getMinHeight() || request.y() >= world.getMaxHeight()
+                || !world.isChunkLoaded(Math.floorDiv(request.blockX(), 16), Math.floorDiv(request.blockZ(), 16))) {
+            return BlockMutationResponse.fail("native state capture target unavailable");
+        }
+        List<org.bukkit.block.Block> blocks = new ArrayList<>();
+        int[][] offsets = {{0,0,0},{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+        for (int[] offset : offsets) {
+            int x = request.blockX() + offset[0], y = request.y() + offset[1], z = request.blockZ() + offset[2];
+            if (y < world.getMinHeight() || y >= world.getMaxHeight() || !config().ownsBlockStrict(x, z)
+                    || !world.isChunkLoaded(Math.floorDiv(x, 16), Math.floorDiv(z, 16))) continue;
+            blocks.add(world.getBlockAt(x, y, z));
+        }
+        return BlockMutationResponse.ok("native state captured", null,
+                publishStates("mesh-native-state-capture", blocks.toArray(org.bukkit.block.Block[]::new)));
     }
 
     private BlockMutationResponse mutateInternal(BlockMutationRequest request) {

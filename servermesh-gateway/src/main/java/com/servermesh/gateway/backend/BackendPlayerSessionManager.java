@@ -95,6 +95,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.Serverbound
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClosePacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundAcceptTeleportationPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundMovePlayerPosRotPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundPlayerInputPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerAbilitiesPacket;
 
 import net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket;
@@ -504,6 +505,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         try {
             state.lastNativeMenuBlock = packet.blockPosition().asBlockVec();
             state.lastNativeMenuUseNanos = System.nanoTime();
+            sendCurrentInput(state);
             sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(packet));
             System.out.printf("[gateway] native Paper container use forwarded player=%s shard=%s position=%s sequence=%d%n",
                     player.getUsername(), ownerShard, packet.blockPosition(), packet.sequence());
@@ -527,6 +529,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         int sequence = packet.sequence();
         if (state.pendingNativeUses.putIfAbsent(sequence, pending) != null) return false;
         try {
+            sendCurrentInput(state);
             sendTrackedInventoryAction(state, PaperContainerPacketBridge.toBackend(packet));
             scheduler.schedule(() -> {
                 if (state.pendingNativeUses.remove(sequence, pending)) pending.completion().accept(false);
@@ -1441,12 +1444,28 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         }, settle, TimeUnit.MILLISECONDS);
     }
 
+    /** Sample the frontend's native input flags, including shift, before use-on.
+     * Paper owns placement/use semantics; movement coordinates still use the
+     * existing gateway movement path.
+     */
+    private void sendCurrentInput(BackendSession state) {
+        var inputs = state.frontend.inputs();
+        var packet = new ServerboundPlayerInputPacket(inputs.forward(), inputs.backward(), inputs.left(),
+                inputs.right(), inputs.jump(), state.frontend.isSneaking(), inputs.sprint());
+        synchronized (state) {
+            if (packet.equals(state.lastSentInput)) return;
+            state.client.send(packet);
+            state.lastSentInput = packet;
+        }
+    }
+
     private void sendMovement(BackendSession state) {
         ClientSession client = state.client;
         Pos position = state.latestPosition;
         if (!isControllingSession(state) || client == null || position == null || !client.isConnected()
                 || state.closing.get() || state.activationInProgress.get() || state.movementSuppressed.get()) return;
         try {
+            sendCurrentInput(state);
             client.send(new ServerboundMovePlayerPosRotPacket(
                     state.latestOnGround,
                     false,
@@ -1919,7 +1938,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
     }
 
     static boolean isNativeAnimatedBlock(int blockId) {
-        return blockId == Block.NOTE_BLOCK.id() || blockId == Block.PISTON.id()
+        return blockId == Block.NOTE_BLOCK.id() || blockId == Block.BELL.id() || blockId == Block.PISTON.id()
                 || blockId == Block.STICKY_PISTON.id();
     }
 
@@ -1933,7 +1952,8 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 return true;
             }
             if (packet instanceof ClientboundSoundPacket sound && (sound.getSound().getName().contains("block.note_block.")
-                    || sound.getSound().getName().contains("block.piston."))) {
+                    || sound.getSound().getName().contains("block.piston.")
+                    || sound.getSound().getName().contains("block.bell."))) {
                 if (canRelayEnvironment(state) && state.route.bounds().containsBlock(sound.getX(), sound.getZ())) {
                     SoundEvent event = SoundEvent.fromKey(sound.getSound().getName());
                     if (event != null) {
@@ -2812,6 +2832,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         private final PaperRecipeState recipes = new PaperRecipeState();
         private final java.util.concurrent.ConcurrentSkipListMap<Integer, PendingNativeUse> pendingNativeUses = new java.util.concurrent.ConcurrentSkipListMap<>();
         private volatile BlockVec lastNativeMenuBlock;
+        private ServerboundPlayerInputPacket lastSentInput;
         private volatile long lastNativeMenuUseNanos;
         private volatile BlockVec nativeCrafterBlock;
         private final AtomicLong crafterReadbackEpoch = new AtomicLong();

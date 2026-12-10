@@ -505,7 +505,9 @@ public final class BlockInteractionRouter implements AutoCloseable {
         // fall through to a fake block placement when the native action is denied.
         if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled
                 && !player.isSneaking() && NativeBlockUsePolicy.utility(clickedBlock.key().asString(), heldItemKey(player, packet.hand()))) {
-            if (packet.hand() == PlayerHand.OFF) return;
+            if (packet.hand() == PlayerHand.OFF && !NativeBlockUsePolicy.offHandUtility(
+                    clickedBlock.key().asString(), heldItemKey(player, PlayerHand.MAIN),
+                    heldItemKey(player, PlayerHand.OFF))) return;
             routeLocalNativeUse(player, packet, clickedPosition, clickedBlock, false);
             return;
         }
@@ -549,8 +551,11 @@ public final class BlockInteractionRouter implements AutoCloseable {
             return;
         }
 
+        String heldKey = heldItemKey(player, packet.hand());
         if (config.backendPlayerSessionsEnabled && config.backendPlayerInventoryAuthorityEnabled
-                && !player.isSneaking() && NativeBlockUsePolicy.placement(heldItemKey(player, packet.hand()))) {
+                && (NativeBlockUsePolicy.placement(heldKey)
+                    || NativeBlockUsePolicy.sneakingPlacement(heldKey, blockFromHand(player, packet.hand()) != null,
+                            player.isSneaking()))) {
             routeLocalNativeUse(player, packet, clickedPosition, clickedBlock, true);
             return;
         }

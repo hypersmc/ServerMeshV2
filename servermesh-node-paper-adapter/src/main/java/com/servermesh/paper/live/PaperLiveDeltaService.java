@@ -44,6 +44,7 @@ public final class PaperLiveDeltaService {
     // Physics events and scheduled drains run on Paper's primary thread.
     private final LinkedHashSet<PhysicsPosition> pendingPhysics = new LinkedHashSet<>();
     private boolean physicsDrainScheduled;
+    private final PistonDeltaHold<PhysicsPosition> pistonDeltaHold = new PistonDeltaHold<>();
     private long lastPhysicsOverflowMillis;
     private final Map<PhysicsPosition, String> recentPublishedStates = java.util.Collections.synchronizedMap(
             new LinkedHashMap<>(16384, 0.75f, true) {
@@ -152,6 +153,63 @@ public final class PaperLiveDeltaService {
                 }
             }
         }, 2L);
+    }
+
+    /**
+     * Native piston actions create client-side moving block entities. Do not send
+     * independent block corrections for the affected coordinates until Paper settles.
+     * The same hold also covers versioned native interaction readbacks.
+     */
+    public void schedulePistonAnimation(org.bukkit.block.Block base,
+                                        java.util.List<org.bukkit.block.Block> moved, boolean extending) {
+        if (!config().liveBlockDeltasEnabled || base.getWorld() != world()
+                || !config().ownsBlockStrict(base.getX(), base.getZ())
+                || !(base.getBlockData() instanceof org.bukkit.block.data.Directional directional)) return;
+        var facing = directional.getFacing();
+        var movement = extending ? facing : facing.getOppositeFace();
+        var positions = new LinkedHashSet<PhysicsPosition>();
+        addPistonPosition(positions, base);
+        addPistonPosition(positions, base.getRelative(facing));
+        for (var block : moved) {
+            addPistonPosition(positions, block);
+            addPistonPosition(positions, block.getRelative(movement));
+        }
+        if (positions.isEmpty()) return;
+        long generation = pistonDeltaHold.begin(positions);
+        for (var pos : positions) markChunkDirty(Math.floorDiv(pos.x(), 16), Math.floorDiv(pos.z(), 16));
+        Bukkit.getScheduler().runTaskLater(plugin, () -> flushPistonPositions(positions, generation, 0), 4L);
+    }
+
+    private void addPistonPosition(LinkedHashSet<PhysicsPosition> positions, org.bukkit.block.Block block) {
+        if (block.getY() >= world().getMinHeight() && block.getY() < world().getMaxHeight()
+                && config().ownsBlockStrict(block.getX(), block.getZ())
+                && world().isChunkLoaded(Math.floorDiv(block.getX(), 16), Math.floorDiv(block.getZ(), 16))) {
+            positions.add(new PhysicsPosition(block.getX(), block.getY(), block.getZ()));
+        }
+    }
+
+    private void flushPistonPositions(java.util.Set<PhysicsPosition> positions, long generation, int retries) {
+        var pending = new LinkedHashSet<PhysicsPosition>();
+        World world = world();
+        for (var pos : positions) {
+            if (!pistonDeltaHold.isCurrent(pos, generation)) continue;
+            if (!config().ownsBlockStrict(pos.x(), pos.z())
+                    || !world.isChunkLoaded(Math.floorDiv(pos.x(), 16), Math.floorDiv(pos.z(), 16))) {
+                pistonDeltaHold.release(pos, generation);
+                continue;
+            }
+            var block = world.getBlockAt(pos.x(), pos.y(), pos.z());
+            if (block.getType() == Material.MOVING_PISTON && retries < 4) {
+                pending.add(pos);
+                continue;
+            }
+            if (!pistonDeltaHold.release(pos, generation)) continue;
+            markChunkDirty(Math.floorDiv(pos.x(), 16), Math.floorDiv(pos.z(), 16));
+            publishBlockDelta(pos.x(), pos.y(), pos.z(), blockDataKey(block), "paper-piston-settled");
+            schedulePhysicsNeighborhood(block);
+        }
+        if (!pending.isEmpty()) Bukkit.getScheduler().runTaskLater(plugin,
+                () -> flushPistonPositions(pending, generation, retries + 1), 1L);
     }
 
     private void queuePhysicsPosition(int x, int y, int z) {
@@ -308,6 +366,8 @@ public final class PaperLiveDeltaService {
         if (!config.ownsBlockStrict(blockX, blockZ)) {
             return null;
         }
+        // A native piston event drives client animation; intermediate corrections would erase it.
+        if (pistonDeltaHold.isHeld(new PhysicsPosition(blockX, y, blockZ))) return null;
         // Capture a versioned final state even when asynchronous live push is
         // disabled or temporarily disconnected: a client-predicted door still
         // requires a compact authoritative RPC reply before its ACK.

@@ -1918,16 +1918,22 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         }
     }
 
+    static boolean isNativeAnimatedBlock(int blockId) {
+        return blockId == Block.NOTE_BLOCK.id() || blockId == Block.PISTON.id()
+                || blockId == Block.STICKY_PISTON.id();
+    }
+
     /** Relay only position-scoped utility effects from this player's controlling Paper connection. */
     private boolean relayLocalBlockEffects(BackendSession state, Packet packet) {
         try {
-            if (packet instanceof ClientboundBlockEventPacket event && event.getBlockId() == Block.NOTE_BLOCK.id()) {
+            if (packet instanceof ClientboundBlockEventPacket event && isNativeAnimatedBlock(event.getBlockId())) {
                 var pos = event.getPosition();
                 if (canRelayEnvironment(state) && state.route.bounds().containsBlock(pos.getX(), pos.getZ()))
                     state.frontend.sendPacket(PaperContainerPacketBridge.toFrontend(event));
                 return true;
             }
-            if (packet instanceof ClientboundSoundPacket sound && sound.getSound().getName().contains("block.note_block.")) {
+            if (packet instanceof ClientboundSoundPacket sound && (sound.getSound().getName().contains("block.note_block.")
+                    || sound.getSound().getName().contains("block.piston."))) {
                 if (canRelayEnvironment(state) && state.route.bounds().containsBlock(sound.getX(), sound.getZ())) {
                     SoundEvent event = SoundEvent.fromKey(sound.getSound().getName());
                     if (event != null) {

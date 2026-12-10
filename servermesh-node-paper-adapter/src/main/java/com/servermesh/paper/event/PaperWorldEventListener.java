@@ -131,6 +131,7 @@ public final class PaperWorldEventListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPaperPistonExtend(BlockPistonExtendEvent event) {
         if (!inConfiguredWorld(event.getBlock())) return;
+        liveDeltas.schedulePistonAnimation(event.getBlock(), event.getBlocks(), true);
         liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
         for (var moved : event.getBlocks()) {
             liveDeltas.schedulePhysicsNeighborhood(moved);
@@ -140,6 +141,7 @@ public final class PaperWorldEventListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPaperPistonRetract(BlockPistonRetractEvent event) {
         if (!inConfiguredWorld(event.getBlock())) return;
+        liveDeltas.schedulePistonAnimation(event.getBlock(), event.getBlocks(), false);
         liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
         for (var moved : event.getBlocks()) {
             liveDeltas.schedulePhysicsNeighborhood(moved);

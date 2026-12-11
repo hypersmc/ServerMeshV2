@@ -325,18 +325,25 @@ public final class ChunkSnapshotApplier {
     }
 
     private static void withFrozenLightingInvalidation(Chunk chunk, Runnable task) {
-        if (chunk instanceof LightingChunk lightingChunk) {
-            lightingChunk.setFreezeInvalidation(true);
-            try {
+        // Match InstanceContainer.UNSAFE_setBlock's instance -> chunk order.
+        // Minestom's lighting passes take the instance monitor, while its
+        // occlusion and chunk-packet readers take the chunk monitor. A direct
+        // reset/fill without these locks can null the palette's backing arrays
+        // in the middle of a network-thread read.
+        ChunkRewriteLock.run(chunk.getInstance(), chunk, () -> {
+            if (chunk instanceof LightingChunk lightingChunk) {
+                lightingChunk.setFreezeInvalidation(true);
+                try {
+                    task.run();
+                } finally {
+                    lightingChunk.setFreezeInvalidation(false);
+                    lightingChunk.invalidate();
+                    lightingChunk.invalidateResendDelay();
+                }
+            } else {
                 task.run();
-            } finally {
-                lightingChunk.setFreezeInvalidation(false);
-                lightingChunk.invalidate();
-                lightingChunk.invalidateResendDelay();
             }
-            return;
-        }
-        task.run();
+        });
     }
 
 }

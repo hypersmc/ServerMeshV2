@@ -67,6 +67,9 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.Clien
 
 import java.util.function.Function;
 import java.util.OptionalInt;
+import java.util.Map;
+import net.kyori.adventure.key.Key;
+import org.geysermc.mcprotocollib.protocol.data.game.item.component.HolderSet;
 
 /**
  * Lossless wire-format conversion between the pinned Minestom and MCProtocolLib
@@ -184,18 +187,37 @@ final class PaperContainerPacketBridge {
     }
 
     static DeclareRecipesPacket toFrontend(ClientboundUpdateRecipesPacket packet) {
-        return decodeFrontend(packet, DeclareRecipesPacket.SERIALIZER);
+        return toFrontend(packet, Map.of());
+    }
+
+    static DeclareRecipesPacket toFrontend(ClientboundUpdateRecipesPacket packet, Map<Key, int[]> itemTags) {
+        var recipes = packet.getStonecutterRecipes().stream().map(recipe ->
+                new ClientboundUpdateRecipesPacket.SelectableRecipe(
+                        new org.geysermc.mcprotocollib.protocol.data.game.recipe.Ingredient(
+                                PaperRecipeIngredients.expand(recipe.input().getValues(), itemTags)),
+                        recipe.recipe())).toList();
+        return decodeFrontend(new ClientboundUpdateRecipesPacket(packet.getItemSets(), recipes),
+                DeclareRecipesPacket.SERIALIZER);
     }
 
     static RecipeBookAddPacket toFrontend(ClientboundRecipeBookAddPacket packet) {
+        return toFrontend(packet, Map.of());
+    }
+
+    static RecipeBookAddPacket toFrontend(ClientboundRecipeBookAddPacket packet, Map<Key, int[]> itemTags) {
         // MCProtocolLib 1.21.7-1 reads optional recipe group as wireValue - 1
         // but writes it without adding 1. Correct that only in the temporary
         // codec input, without modifying the original backend packet.
         var entries = packet.getEntries().stream().map(entry -> {
             var c = entry.contents();
             var group = c.group().isPresent() ? OptionalInt.of(c.group().getAsInt() + 1) : OptionalInt.empty();
+            // Minestom's pinned Ingredient decoder accepts explicit item IDs only.
+            // Expand using this Paper connection's own registry tag snapshot.
+            java.util.List<HolderSet> requirements = c.craftingRequirements() == null ? null
+                    : c.craftingRequirements().stream()
+                        .map(ingredient -> PaperRecipeIngredients.expand(ingredient, itemTags)).toList();
             return new ClientboundRecipeBookAddPacket.Entry(
-                    new RecipeDisplayEntry(c.id(), c.display(), group, c.category(), c.craftingRequirements()),
+                    new RecipeDisplayEntry(c.id(), c.display(), group, c.category(), requirements),
                     entry.notification(), entry.highlight());
         }).toList();
         return decodeFrontend(new ClientboundRecipeBookAddPacket(entries, packet.isReplace()), RecipeBookAddPacket.SERIALIZER);

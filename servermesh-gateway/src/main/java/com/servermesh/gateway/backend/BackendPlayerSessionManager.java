@@ -126,6 +126,7 @@ import net.minestom.server.network.packet.server.play.SoundEffectPacket;
 import net.minestom.server.network.packet.server.play.WorldEventPacket;
 import net.minestom.server.sound.SoundEvent;
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundRegistryDataPacket;
+import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.ClientboundUpdateTagsPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundSoundPacket;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
@@ -1041,6 +1042,13 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                 failConnect(state, "Paper returned mismatched backend session identity");
                 return;
             }
+            // The public client can disconnect while the RPC is in flight.
+            // closeState may already have sent its close RPC before this ticket
+            // was issued. Revoke this exact late session instead of logging in.
+            if (backendOpenCancelled(state)) {
+                revokeLateBackendOpen(state);
+                return;
+            }
             if (response.host().isBlank() || response.port() <= 0 || response.loginUsername().isBlank()) {
                 failConnect(state, "Paper returned incomplete backend connection details");
                 return;
@@ -1057,6 +1065,10 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     .create();
             state.client = client;
             client.addListener(new BackendSessionListener(state));
+            if (backendOpenCancelled(state)) {
+                revokeLateBackendOpen(state);
+                return;
+            }
             System.out.printf("[gateway] opening real backend Paper player player=%s uuid=%s shard=%s session=%s standby=%s endpoint=%s:%d reason=%s%n",
                     state.frontend.getUsername(), state.playerId, state.route.shardId(), state.sessionId,
                     state.admittedStandby, response.host(), response.port(), reason);
@@ -1065,6 +1077,20 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     Math.max(2000L, config.backendPlayerConnectTimeoutMillis), TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             failConnect(state, "backend connection setup failed: " + rootMessage(e));
+        }
+    }
+
+    private boolean backendOpenCancelled(BackendSession state) {
+        return closed.get() || !isTracked(state) || state.closing.get() || !state.frontend.isOnline();
+    }
+
+    private void revokeLateBackendOpen(BackendSession state) {
+        try {
+            shardClient.closeBackendPlayerSession(state.route,
+                    new BackendPlayerSessionCloseRequest(state.playerId, state.sessionId, "cancelled-backend-open"));
+        } catch (Exception e) {
+            System.err.printf("[gateway] cancelled backend open cleanup failed shard=%s session=%s: %s%n",
+                    state.route.shardId(), state.sessionId, rootMessage(e));
         }
     }
 
@@ -1891,8 +1917,8 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
                     return true;
                 }
                 ServerPacket.Play translated = switch (packet) {
-                    case ClientboundUpdateRecipesPacket p -> PaperContainerPacketBridge.toFrontend(p);
-                    case ClientboundRecipeBookAddPacket p -> PaperContainerPacketBridge.toFrontend(p);
+                    case ClientboundUpdateRecipesPacket p -> PaperContainerPacketBridge.toFrontend(p, state.paperItemTags);
+                    case ClientboundRecipeBookAddPacket p -> PaperContainerPacketBridge.toFrontend(p, state.paperItemTags);
                     case ClientboundRecipeBookRemovePacket p -> PaperContainerPacketBridge.toFrontend(p);
                     case ClientboundRecipeBookSettingsPacket p -> PaperContainerPacketBridge.toFrontend(p);
                     default -> throw new IllegalStateException("unknown recipe packet");
@@ -2747,6 +2773,11 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         @Override
         public void packetReceived(Session session, Packet packet) {
             if (!isTracked(state) || state.closing.get()) return;
+            if (packet instanceof ClientboundUpdateTagsPacket tags) {
+                // Capture configuration/play tags on the originating private session.
+                state.paperItemTags = PaperRecipeIngredients.snapshot(tags.getTags());
+                return;
+            }
             if (packet instanceof ClientboundRegistryDataPacket registry) {
                 if (registry.getRegistry().asString().equals("minecraft:jukebox_song")) {
                     state.jukeboxSongs = registry.getEntries().stream().map(entry -> entry.getId()).toList();
@@ -2830,6 +2861,7 @@ public final class BackendPlayerSessionManager implements AutoCloseable, ShardHe
         private final ConcurrentLinkedQueue<ServerPacket.Play> pendingLifecyclePackets = new ConcurrentLinkedQueue<>();
         private final PaperWorldEnvironment environment = new PaperWorldEnvironment();
         private final PaperRecipeState recipes = new PaperRecipeState();
+        private volatile java.util.Map<Key, int[]> paperItemTags = java.util.Map.of();
         private final java.util.concurrent.ConcurrentSkipListMap<Integer, PendingNativeUse> pendingNativeUses = new java.util.concurrent.ConcurrentSkipListMap<>();
         private volatile BlockVec lastNativeMenuBlock;
         private ServerboundPlayerInputPacket lastSentInput;

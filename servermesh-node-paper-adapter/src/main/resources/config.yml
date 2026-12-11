@@ -22,6 +22,14 @@ snapshotMaxY: auto
 # If true, chunkSnapshot loads chunks synchronously when the gateway asks for them.
 loadChunksOnDemand: true
 
+# 0.2.6.4: opt-in aggregate timing for chunk capture, worker wait,
+# encoding and native socket writes (one summary per 128 successful chunks).
+chunkPipelineTimingsEnabled: false
+
+# 0.2.6.7: assemble native TCP terrain from a thread-safe Bukkit snapshot
+# off Paper's main thread. Set false to restore 0.2.6.6 sync capture behavior.
+chunkNativeAsyncAssemblyEnabled: true
+
 # v0.2.0 real Paper player proof of concept. The Paper Minecraft port must be
 # private/firewalled and server.properties must use online-mode=false because
 # the public gateway authenticates the real client and connects here with a
@@ -56,6 +64,9 @@ playerCommandConsoleProxy:
 # so the first request builds a snapshot and later requests reuse it until the TTL expires or a
 # Paper block event / mesh block mutation marks that chunk dirty.
 chunkSnapshotCache:
+  # 0.2.6.3: skip all-air vertical sections when capturing Paper chunk snapshots.
+  # Set false to revert to the full-height legacy scan for troubleshooting.
+  skipEmptySections: true
   enabled: true
   ttlMillis: 30000
   maxEntries: 768
@@ -75,13 +86,33 @@ beaconWorkstationDebug: false
 # Verbose crafter disabled_slots block-data persistence logging. Enable only while debugging crafters.
 crafterBlockDataDebug: false
 
-# Persistent ServerMesh transport. HTTP remains enabled for chunks/mutations/debug;
-# small gameplay/control operations can now use request/reply on this connection.
+# Automatic TLS 1.3 client enrollment for hosts without shell/root access:
+# 1. Start Gateway AFTER configuring its shard routes; it creates per-shard
+#    tokens in its servermesh-security/enrollment-tokens.json.
+# 2. Paste only THIS shard's token here and restart Paper.
+# 3. Paper generates its private key in plugins/ServerMeshPaperAdapter/mesh-security/
+#    and automatically obtains/renews its signed certificate. No environment vars.
+# Never give one shard another shard's token; never commit live tokens.
+meshSecurity:
+  enrollmentToken: ""
+
+# REQUIRED persistent mutually authenticated TCP transport.
+# HTTP is not started. Advanced hosting operators can still provide their
+# own SERVERMESH_TLS_* variables to override automatic certificates.
 persistentTransport:
   enabled: true
   gatewayHost: 127.0.0.1
   gatewayPort: 25700
   statusIntervalMillis: 500
+
+# REQUIRED native binary TCP chunk data over the existing mTLS Gateway listener.
+# With automatic mTLS enrollment, leave sharedSecret empty: ServerMesh uses
+# this shard's own meshSecurity.enrollmentToken for the extra native chunk HMAC.
+# With manual/external mTLS certificates, set a separate random 32+ character
+# sharedSecret here and the same value in Gateway's transport configuration.
+nativeChunkTransport:
+  enabled: true
+  sharedSecret: ""
 
 # Push real Paper/world-originated block changes to the gateway over persistent transport.
 # This is what makes Paper-side plugin/world changes visible to gateway-connected clients without

@@ -3,6 +3,7 @@ package com.servermesh.paper.block;
 import com.servermesh.common.blockentity.BlockEntityDelta;
 import com.servermesh.common.world.BlockMutationRequest;
 import com.servermesh.common.world.BlockMutationResponse;
+import com.servermesh.common.world.BlockDelta;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.paper.config.PaperNodeConfig;
 import com.servermesh.paper.event.ServerMeshBlockMutationEvent;
@@ -11,6 +12,8 @@ import com.servermesh.paper.item.PaperItemStackCodec;
 import org.bukkit.Axis;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.GameRule;
+import org.bukkit.block.ShulkerBox;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.BlockFace;
@@ -34,11 +37,14 @@ import org.bukkit.block.data.type.Switch;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.function.Predicate;
 import java.util.function.LongSupplier;
 
 /**
@@ -60,7 +66,10 @@ public final class BlockMutationService {
     private final PositionReasonCallback nearbyItemDeltaScheduler;
     private final BlockReasonCallback blockEntityDeltaScheduler;
     private final LongSupplier blockEntityDeltaSequence;
+    private Predicate<UUID> controllingBackendPlayer = ignored -> false;
     private final Map<String, Long> recentBlockInteractions = new ConcurrentHashMap<>();
+    private final Map<InteractionIdentity, Long> recentLocalInteractions = new ConcurrentHashMap<>();
+    private record InteractionIdentity(UUID player, long sequence, int x, int y, int z) {}
 
     public BlockMutationService(JavaPlugin plugin,
                                 Supplier<PaperNodeConfig> configSupplier,
@@ -94,7 +103,16 @@ public final class BlockMutationService {
     public interface ChunkToucher { void touch(int chunkX, int chunkZ, String reason); }
     public interface ChunkDirtyMarker { void mark(int chunkX, int chunkZ); }
     public interface ChunkSnapshotMaker { ChunkSnapshot snapshot(int chunkX, int chunkZ); }
-    public interface BlockDeltaPublisher { void publish(int blockX, int y, int blockZ, String materialKey, String reason); }
+
+    /**
+     * Ordinary block actions return compact authoritative block states. Live TCP block deltas update
+     * Gateway's authoritative view and invalidate its chunk cache. Only a
+     * through-portal preview explicitly requests a full chunk response.
+     */
+    private ChunkSnapshot mutationSnapshot(BlockMutationRequest request, int chunkX, int chunkZ) {
+        return request.includeSnapshot() ? chunkSnapshotMaker.snapshot(chunkX, chunkZ) : null;
+    }
+    public interface BlockDeltaPublisher { BlockDelta publish(int blockX, int y, int blockZ, String materialKey, String reason); }
     public interface BlockEntityDeltaPublisher { void publish(BlockEntityDelta delta); }
     public interface PositionMutationCallback { void remove(int x, int y, int z); }
     public interface PositionReasonCallback { void schedule(int x, int y, int z, String reason); }
@@ -103,7 +121,126 @@ public final class BlockMutationService {
     private PaperNodeConfig config() { return configSupplier.get(); }
     private World world() { return worldSupplier.get(); }
 
+    public void setControllingBackendPlayer(Predicate<UUID> resolver) {
+        controllingBackendPlayer = java.util.Objects.requireNonNull(resolver);
+    }
+
     public BlockMutationResponse mutate(BlockMutationRequest request) {
+        if (request != null && BlockMutationRequest.CAPTURE_NATIVE_STATE.equals(request.action())) {
+            return captureNativeState(request);
+        }
+        BlockMutationResponse result = mutateInternal(request);
+        if (result.ok() || request == null || request.playerId() == null || request.includeSnapshot()
+                || !config().dimension.equals(request.dimension())
+                || !config().ownsBlockStrict(request.blockX(), request.blockZ())) return result;
+        World world = world();
+        // Rejections also need authoritative correction, not just an error string.
+        // Never load unrelated chunks or publish outside this shard's ownership.
+        List<org.bukkit.block.Block> blocks = new ArrayList<>();
+        int[][] offsets = {{0,0,0},{0,1,0},{0,-1,0},{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}};
+        for (int[] offset : offsets) {
+            int x = request.blockX() + offset[0], y = request.y() + offset[1], z = request.blockZ() + offset[2];
+            if (y < world.getMinHeight() || y >= world.getMaxHeight()
+                    || !config().ownsBlockStrict(x, z)
+                    || !world.isChunkLoaded(Math.floorDiv(x, 16), Math.floorDiv(z, 16))) continue;
+            blocks.add(world.getBlockAt(x, y, z));
+        }
+        if (blocks.isEmpty() || blocks.getFirst().getX() != request.blockX()
+                || blocks.getFirst().getY() != request.y() || blocks.getFirst().getZ() != request.blockZ()) return result;
+        return new BlockMutationResponse(false, result.message(), result.snapshot(),
+                publishStates("mesh-mutation-rejected", blocks.toArray(org.bukkit.block.Block[]::new)));
+    }
+
+    /** Read final states on Paper's primary thread, with the same version fence as live deltas. */
+    private BlockMutationResponse captureNativeState(BlockMutationRequest request) {
+        if (request.playerId() == null || !controllingBackendPlayer.test(request.playerId())
+                || !config().dimension.equals(request.dimension())
+                || !config().ownsBlockStrict(request.blockX(), request.blockZ())) {
+            return BlockMutationResponse.fail("native state capture requires controlling local player");
+        }
+        World world = world();
+        var player = Bukkit.getPlayer(request.playerId());
+        if (player == null || !player.isOnline() || player.getWorld() != world
+                || player.getLocation().distanceSquared(new Location(world,
+                    request.blockX() + 0.5, request.y() + 0.5, request.blockZ() + 0.5)) > 100.0) {
+            return BlockMutationResponse.fail("native state capture outside player vicinity");
+        }
+        if (request.y() < world.getMinHeight() || request.y() >= world.getMaxHeight()
+                || !world.isChunkLoaded(Math.floorDiv(request.blockX(), 16), Math.floorDiv(request.blockZ(), 16))) {
+            return BlockMutationResponse.fail("native state capture target unavailable");
+        }
+        List<org.bukkit.block.Block> blocks = new ArrayList<>();
+        int[][] offsets = {{0,0,0},{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+        for (int[] offset : offsets) {
+            int x = request.blockX() + offset[0], y = request.y() + offset[1], z = request.blockZ() + offset[2];
+            if (y < world.getMinHeight() || y >= world.getMaxHeight() || !config().ownsBlockStrict(x, z)
+                    || !world.isChunkLoaded(Math.floorDiv(x, 16), Math.floorDiv(z, 16))) continue;
+            blocks.add(world.getBlockAt(x, y, z));
+        }
+        return BlockMutationResponse.ok("native state captured", null,
+                publishStates("mesh-native-state-capture", blocks.toArray(org.bukkit.block.Block[]::new)));
+    }
+
+    private BlockMutationResponse mutateInternal(BlockMutationRequest request) {
+        if (request == null || request.playerId() == null) {
+            return BlockMutationResponse.fail("missing player id");
+        }
+        if (!BlockMutationRequest.PLACE.equals(request.action())
+                || !request.paperInventoryAuthority()) {
+            return mutateWorld(request); // legacy fallback and non-placement actions
+        }
+        if (!"MAIN_HAND".equals(request.placementHand())
+                && !"OFF_HAND".equals(request.placementHand())) {
+            return BlockMutationResponse.fail("missing authoritative placement hand");
+        }
+        org.bukkit.entity.Player paperPlayer = Bukkit.getPlayer(request.playerId());
+        if (paperPlayer == null || !paperPlayer.isOnline() || paperPlayer.getWorld() != world()) {
+            return BlockMutationResponse.fail("active Paper inventory owner unavailable for placement");
+        }
+        org.bukkit.inventory.PlayerInventory inventory = paperPlayer.getInventory();
+        boolean offHand = "OFF_HAND".equals(request.placementHand());
+        ItemStack held = offHand ? inventory.getItemInOffHand() : inventory.getItemInMainHand();
+        if (held == null || held.getAmount() <= 0 || !held.getType().isBlock()
+                || held.getType().isAir()) {
+            paperPlayer.updateInventory();
+            return BlockMutationResponse.fail("held item is empty or not a placeable block on Paper");
+        }
+        if (paperPlayer.getGameMode() != org.bukkit.GameMode.CREATIVE
+                && paperPlayer.getGameMode() != org.bukkit.GameMode.SURVIVAL) {
+            return BlockMutationResponse.fail("Paper player game mode cannot place blocks");
+        }
+
+        // Derive material from Paper's actual held item. The Gateway's shadow
+        // may lag behind a creative slot edit, swap, or cursor transaction.
+        String authoritativeMaterial = held.getType().key().asString();
+        BlockMutationRequest realRequest = new BlockMutationRequest(
+                request.playerId(), request.sequence(), request.action(), request.dimension(),
+                request.blockX(), request.y(), request.blockZ(), authoritativeMaterial,
+                request.blockFace(), request.playerYaw(), request.cursorX(), request.cursorY(),
+                request.cursorZ(), request.insideBlock(), request.dropItems(),
+                request.includeSnapshot(), request.placementHand(), true);
+
+        BlockMutationResponse result = mutateWorld(realRequest);
+        if (result.ok() && paperPlayer.getGameMode() == org.bukkit.GameMode.SURVIVAL) {
+            // Only the authoritative CraftPlayer consumes the item. Gateway
+            // receives the normal Paper slot update over its existing private
+            // player connection; Gateway must NEVER decrement its shadow.
+            if (held.getAmount() == 1) {
+                if (offHand) inventory.setItemInOffHand(new ItemStack(Material.AIR));
+                else inventory.setItemInMainHand(new ItemStack(Material.AIR));
+            } else {
+                ItemStack remaining = held.clone();
+                remaining.setAmount(held.getAmount() - 1);
+                if (offHand) inventory.setItemInOffHand(remaining);
+                else inventory.setItemInMainHand(remaining);
+            }
+        }
+        // Also repairs client-side ghost items after denied placement.
+        paperPlayer.updateInventory();
+        return result;
+    }
+
+    private BlockMutationResponse mutateWorld(BlockMutationRequest request) {
         if (request == null || request.playerId() == null) {
             return BlockMutationResponse.fail("missing player id");
         }
@@ -114,6 +251,9 @@ public final class BlockMutationService {
             return BlockMutationResponse.fail("block is outside Paper shard authority bounds: " + request.blockX() + "," + request.blockZ());
         }
         World world = world();
+        if (request.y() < world.getMinHeight() || request.y() >= world.getMaxHeight()) {
+            return BlockMutationResponse.fail("block outside build height");
+        }
         Location location = new Location(world, request.blockX(), request.y(), request.blockZ());
         int chunkX = Math.floorDiv(request.blockX(), 16);
         int chunkZ = Math.floorDiv(request.blockZ(), 16);
@@ -144,32 +284,11 @@ public final class BlockMutationService {
         }
 
         org.bukkit.block.Block block = world.getBlockAt(request.blockX(), request.y(), request.blockZ());
+        if (BlockMutationRequest.PLACE.equals(request.action()) && !isReplaceablePaper(block)) {
+            return BlockMutationResponse.fail("Paper placement target is not replaceable");
+        }
         if (BlockMutationRequest.BREAK.equals(request.action())) {
-            if (!block.getType().isAir()) {
-                if (request.dropItems()) {
-                    boolean broken = block.breakNaturally();
-                    if (!broken && !block.getType().isAir()) {
-                        block.setType(Material.AIR, true);
-                    }
-                } else {
-                    block.setType(Material.AIR, true);
-                }
-            }
-            chunkDirtyMarker.mark(chunkX, chunkZ);
-            blockDeltaPublisher.publish(request.blockX(), request.y(), request.blockZ(), blockDataKey(block), "mesh-mutation-break");
-            blockEntityRevisionRemover.remove(request.blockX(), request.y(), request.blockZ());
-            blockEntityDeltaPublisher.publish(BlockEntityDelta.remove(
-                    config().shardId,
-                    config().dimension,
-                    blockEntityDeltaSequence.getAsLong(),
-                    request.blockX(),
-                    request.y(),
-                    request.blockZ(),
-                    "mesh-mutation-break"));
-            physicsResyncScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-break-physics-resync");
-            nearbyItemDeltaScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-break-drops");
-            return BlockMutationResponse.ok("Paper block break accepted by " + config().shardId,
-                    chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+            return breakBlock(request, world, block, chunkX, chunkZ);
         }
 
         if (BlockMutationRequest.PLACE.equals(request.action()) && isDoorMaterial(material)) {
@@ -187,11 +306,11 @@ public final class BlockMutationService {
             block.setBlockData(placementData, true);
         }
         chunkDirtyMarker.mark(chunkX, chunkZ);
-        blockDeltaPublisher.publish(request.blockX(), request.y(), request.blockZ(), blockDataKey(block), "mesh-mutation");
+        List<BlockDelta> states = publishStates("mesh-mutation", block);
         blockEntityDeltaScheduler.schedule(block, "mesh-mutation");
         physicsResyncScheduler.schedule(request.blockX(), request.y(), request.blockZ(), "mesh-mutation-physics-resync");
         return BlockMutationResponse.ok("Paper block mutation accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ), states);
     }
 
 
@@ -269,7 +388,10 @@ public final class BlockMutationService {
             return BlockFace.UP;
         }
         try {
-            return BlockFace.valueOf(raw.toUpperCase(Locale.ROOT));
+            String name = raw.toUpperCase(Locale.ROOT);
+            if (name.equals("TOP")) name = "UP";
+            if (name.equals("BOTTOM")) name = "DOWN";
+            return BlockFace.valueOf(name);
         } catch (Exception ignored) {
             return BlockFace.UP;
         }
@@ -285,6 +407,10 @@ public final class BlockMutationService {
 
     private static BlockFace directionalPlacementFace(Material material, BlockFace clickedFace, BlockFace horizontal) {
         String name = material.name();
+        if (name.equals("HOPPER")) {
+            BlockFace output = clickedFace.getOppositeFace();
+            return output == BlockFace.UP ? BlockFace.DOWN : output;
+        }
         if (clickedFace != BlockFace.UP && clickedFace != BlockFace.DOWN) {
             if (name.contains("WALL_")
                     || name.endsWith("_WALL_SIGN")
@@ -305,9 +431,14 @@ public final class BlockMutationService {
                 return clickedFace;
             }
         }
-        // For player-facing blocks, use the direction toward the player rather than the direction
-        // the player is looking. This matches the common vanilla feel for furnaces, chests, signs,
-        // stairs, trapdoors, etc. and avoids every default-state placement facing north.
+        // Stairs and fence gates face along the player's view; wall-mounted
+        // trapdoors and switches use the clicked support face instead.
+        if (name.endsWith("_STAIRS") || name.endsWith("_FENCE_GATE")) return horizontal;
+        if (name.endsWith("_TRAPDOOR") || name.endsWith("_BUTTON") || name.equals("LEVER")) {
+            if (clickedFace != BlockFace.UP && clickedFace != BlockFace.DOWN) return clickedFace;
+            if (!name.endsWith("_TRAPDOOR")) return horizontal;
+        }
+        // Common player-facing containers/furnaces face back toward the player.
         return horizontal.getOppositeFace();
     }
 
@@ -383,9 +514,8 @@ public final class BlockMutationService {
         upperBlock.setBlockData(upperData, false);
         chunkDirtyMarker.mark(chunkX, chunkZ);
         chunkDirtyMarker.mark(upperBlock.getChunk().getX(), upperBlock.getChunk().getZ());
-        blockDeltaPublisher.publish(upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(), blockDataKey(upperBlock), "mesh-two-high-place-upper");
-        blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-two-high-place-lower");
-        return BlockMutationResponse.ok("Paper two-block placement accepted by " + config().shardId, chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+        return BlockMutationResponse.ok("Paper two-block placement accepted by " + config().shardId,
+                mutationSnapshot(request, chunkX, chunkZ), publishStates("mesh-two-high-place", upperBlock, lowerBlock));
     }
 
     private BlockMutationResponse placeBed(BlockMutationRequest request, World world, Material material, int chunkX, int chunkZ) {
@@ -418,9 +548,153 @@ public final class BlockMutationService {
         headBlock.setBlockData(headData, false);
         chunkDirtyMarker.mark(footBlock.getChunk().getX(), footBlock.getChunk().getZ());
         chunkDirtyMarker.mark(headBlock.getChunk().getX(), headBlock.getChunk().getZ());
-        blockDeltaPublisher.publish(headBlock.getX(), headBlock.getY(), headBlock.getZ(), blockDataKey(headBlock), "mesh-bed-place-head");
-        blockDeltaPublisher.publish(footBlock.getX(), footBlock.getY(), footBlock.getZ(), blockDataKey(footBlock), "mesh-bed-place-foot");
-        return BlockMutationResponse.ok("Paper bed placement accepted by " + config().shardId, chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+        return BlockMutationResponse.ok("Paper bed placement accepted by " + config().shardId,
+                mutationSnapshot(request, chunkX, chunkZ), publishStates("mesh-bed-place", headBlock, footBlock));
+    }
+
+    /** Return the same versioned states that are published to the live stream. */
+    private List<BlockDelta> publishStates(String reason, org.bukkit.block.Block... blocks) {
+        List<BlockDelta> states = new ArrayList<>(blocks.length);
+        for (org.bukkit.block.Block block : blocks) {
+            if (block == null || !config().ownsBlockStrict(block.getX(), block.getZ())) continue;
+            chunkDirtyMarker.mark(block.getChunk().getX(), block.getChunk().getZ());
+            BlockDelta delta = blockDeltaPublisher.publish(
+                    block.getX(), block.getY(), block.getZ(), blockDataKey(block), reason);
+            if (delta != null) states.add(delta);
+        }
+        return states;
+    }
+
+    private BlockMutationResponse breakBlock(BlockMutationRequest request, World world,
+                                             org.bukkit.block.Block block, int chunkX, int chunkZ) {
+        Material original = block.getType();
+        if (original.isAir()) return BlockMutationResponse.fail("block already broken");
+        if (block.getBlockData() instanceof Bed bed) {
+            BlockFace face = bed.getPart() == Bed.Part.FOOT ? bed.getFacing() : bed.getFacing().getOppositeFace();
+            if (!config().ownsBlockStrict(block.getX() + face.getModX(), block.getZ() + face.getModZ())) {
+                return BlockMutationResponse.fail("bed would cross shard authority boundary");
+            }
+        }
+        org.bukkit.block.Block paired = pairedBreakBlock(block);
+
+        if (request.paperInventoryAuthority()) {
+            // Only the controlling, local CraftPlayer may run the native break path.
+            // A standby must never consume tools or decide loot on another shard.
+            org.bukkit.entity.Player player = Bukkit.getPlayer(request.playerId());
+            if (!controllingBackendPlayer.test(request.playerId()) || player == null
+                    || !player.isOnline() || player.getWorld() != world) {
+                return BlockMutationResponse.fail("active Paper player unavailable for native break");
+            }
+            org.bukkit.GameMode mode = player.getGameMode();
+            if (!BlockBreakRules.nativeModeMatches(mode, request.dropItems())) {
+                return BlockMutationResponse.fail("Paper game mode disagrees with break request");
+            }
+            // Native player destruction invokes the actual block's playerWillDestroy /
+            // playerDestroy hooks and loot rules (including paired blocks, containers,
+            // tool enchantments, durability and cancellable BlockBreakEvent).
+            if (!player.breakBlock(block)) {
+                return BlockMutationResponse.fail("native Paper block break rejected");
+            }
+        } else if (paired != null) {
+            // Legacy/remote requests have no local inventory authority. Resolve loot
+            // once from the canonical half BEFORE either half can disappear via physics.
+            org.bukkit.block.Block loot = lootHalf(block, paired);
+            org.bukkit.block.Block secondary = loot == block ? paired : block;
+            boolean removed = BlockBreakRules.removePair(request.dropItems() && tileDrops(world),
+                    () -> new ArrayList<>(loot.getDrops()),
+                    () -> removeStructureHalf(secondary, false),
+                    () -> secondary.getType() != original,
+                    () -> removeStructureHalf(loot, true),
+                    () -> loot.getType() != original && secondary.getType() != original,
+                    drop -> {
+                        if (drop != null && !drop.getType().isAir() && drop.getAmount() > 0) {
+                            world.dropItemNaturally(loot.getLocation().add(.5, .5, .5), drop);
+                        }
+                    });
+            if (!removed) return BlockMutationResponse.fail("paired block removal incomplete");
+        } else if (request.dropItems()) {
+            boolean broken = block.breakNaturally();
+            if (!broken && !block.getType().isAir()) block.setType(Material.AIR, true);
+        } else {
+            // Ordinary containers release their contents via Paper block removal.
+            // A filled shulker is the exception: keep its inventory inside the item.
+            List<ItemStack> packed = tileDrops(world) && block.getState() instanceof ShulkerBox box
+                    && hasContents(box.getInventory().getContents()) ? new ArrayList<>(block.getDrops()) : List.of();
+            block.setType(Material.AIR, true);
+            if (block.getType() == original) return BlockMutationResponse.fail("creative block removal failed");
+            for (ItemStack drop : packed) {
+                if (drop != null && !drop.getType().isAir() && drop.getAmount() > 0) {
+                    world.dropItemNaturally(block.getLocation().add(.5, .5, .5), drop);
+                }
+            }
+        }
+        List<BlockDelta> states = publishStates("mesh-mutation-break", block, paired);
+        finishBreakCoordinate(block, original);
+        if (paired != null) finishBreakCoordinate(paired, original);
+        return BlockMutationResponse.ok("Paper block break accepted by " + config().shardId,
+                mutationSnapshot(request, chunkX, chunkZ), states);
+    }
+
+    private static boolean tileDrops(World world) {
+        return Boolean.TRUE.equals(world.getGameRuleValue(GameRule.DO_TILE_DROPS));
+    }
+
+    private static boolean hasContents(ItemStack[] contents) {
+        for (ItemStack item : contents) {
+            if (item != null && !item.getType().isAir() && item.getAmount() > 0) return true;
+        }
+        return false;
+    }
+
+    private static org.bukkit.block.Block lootHalf(org.bukkit.block.Block clicked, org.bukkit.block.Block paired) {
+        BlockData data = clicked.getBlockData();
+        if (data instanceof Bed bed) return BlockBreakRules.clickedLootHalf(bed.getPart()) ? clicked : paired;
+        if (data instanceof Bisected bisected) return BlockBreakRules.clickedLootHalf(bisected.getHalf()) ? clicked : paired;
+        return clicked;
+    }
+
+    private static void removeStructureHalf(org.bukkit.block.Block block, boolean physics) {
+        BlockData data = block.getBlockData();
+        boolean water = (data instanceof Waterlogged waterlogged && waterlogged.isWaterlogged())
+                || block.getType() == Material.TALL_SEAGRASS;
+        block.setType(water ? Material.WATER : Material.AIR, physics);
+    }
+
+    private void finishBreakCoordinate(org.bukkit.block.Block block, Material original) {
+        int x = block.getX(), y = block.getY(), z = block.getZ();
+        if (block.getType() != original) {
+            blockEntityRevisionRemover.remove(x, y, z);
+            blockEntityDeltaPublisher.publish(BlockEntityDelta.remove(config().shardId, config().dimension,
+                    blockEntityDeltaSequence.getAsLong(), x, y, z, "mesh-mutation-break"));
+            if (!block.getType().isAir()) blockEntityDeltaScheduler.schedule(block, "mesh-break-replacement");
+        }
+        physicsResyncScheduler.schedule(x, y, z, "mesh-mutation-break-physics-resync");
+        nearbyItemDeltaScheduler.schedule(x, y, z, "mesh-mutation-break-drops");
+    }
+
+    /** Capture a multi-block structure's other coordinate before breaking it. */
+    private org.bukkit.block.Block pairedBreakBlock(org.bukkit.block.Block block) {
+        BlockData data = block.getBlockData();
+        org.bukkit.block.Block other;
+        if (data instanceof Bed bed) {
+            BlockFace face = bed.getPart() == Bed.Part.FOOT ? bed.getFacing() : bed.getFacing().getOppositeFace();
+            other = block.getRelative(face);
+            if (!(other.getBlockData() instanceof Bed otherBed)
+                    || otherBed.getPart() == bed.getPart() || otherBed.getFacing() != bed.getFacing()) return null;
+        } else if (data instanceof Bisected bisected
+                && (data instanceof Door || isTwoBlockBisectedPlacement(block.getType(), data)
+                    || block.getType() == Material.SMALL_DRIPLEAF || block.getType() == Material.TALL_SEAGRASS)) {
+            int dy = bisected.getHalf() == Bisected.Half.TOP ? -1 : 1;
+            if (block.getY() + dy < block.getWorld().getMinHeight()
+                    || block.getY() + dy >= block.getWorld().getMaxHeight()) return null;
+            other = block.getRelative(0, dy, 0);
+            if (!(other.getBlockData() instanceof Bisected otherHalf)
+                    || otherHalf.getHalf() == bisected.getHalf()) return null;
+        } else {
+            return null;
+        }
+        return other.getType() == block.getType() && config().ownsBlockStrict(other.getX(), other.getZ())
+                ? other : null;
     }
 
     private static boolean isReplaceablePaper(org.bukkit.block.Block block) {
@@ -443,6 +717,9 @@ public final class BlockMutationService {
         }
 
         BlockFace facing = horizontalFaceFromYaw(request.playerYaw());
+        Door.Hinge hinge = doorPlacementHinge(lowerBlock, facing, request);
+        boolean powered = lowerBlock.isBlockPowered() || lowerBlock.isBlockIndirectlyPowered()
+                || upperBlock.isBlockPowered() || upperBlock.isBlockIndirectlyPowered();
         lowerBlock.setType(material, false);
         upperBlock.setType(material, false);
 
@@ -451,13 +728,14 @@ public final class BlockMutationService {
         if (lowerData instanceof Door lowerDoor && upperData instanceof Door upperDoor) {
             lowerDoor.setHalf(Bisected.Half.BOTTOM);
             lowerDoor.setFacing(facing);
-            lowerDoor.setOpen(false);
-            lowerDoor.setPowered(false);
+            lowerDoor.setHinge(hinge);
+            lowerDoor.setOpen(powered);
+            lowerDoor.setPowered(powered);
             upperDoor.setHalf(Bisected.Half.TOP);
             upperDoor.setFacing(facing);
-            upperDoor.setOpen(false);
-            upperDoor.setPowered(false);
-            upperDoor.setHinge(lowerDoor.getHinge());
+            upperDoor.setOpen(powered);
+            upperDoor.setPowered(powered);
+            upperDoor.setHinge(hinge);
             // Apply both halves without physics. Applying physics while one half is mid-update can
             // briefly invalidate the door and the gateway may receive a stale AIR delta for the
             // lower half, especially for non-north facings.
@@ -475,10 +753,28 @@ public final class BlockMutationService {
         // Send upper first and lower second. The client can render a lower-only door briefly, but a
         // top-only door looks broken. Sending the lower half last also wins over any stale local
         // predicted lower-state from the gateway client.
-        blockDeltaPublisher.publish(upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(), blockDataKey(upperBlock), "mesh-door-place-upper");
-        blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-door-place-lower");
         return BlockMutationResponse.ok("Paper door placement accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ), publishStates("mesh-door-place", upperBlock, lowerBlock));
+    }
+
+    private Door.Hinge doorPlacementHinge(org.bukkit.block.Block lower, BlockFace facing, BlockMutationRequest request) {
+        BlockFace left = switch (facing) {
+            case NORTH -> BlockFace.WEST;
+            case EAST -> BlockFace.NORTH;
+            case SOUTH -> BlockFace.EAST;
+            case WEST -> BlockFace.SOUTH;
+            default -> BlockFace.WEST;
+        };
+        org.bukkit.block.Block leftLower = lower.getRelative(left);
+        org.bukkit.block.Block rightLower = lower.getRelative(left.getOppositeFace());
+        boolean leftDoor = leftLower.getBlockData() instanceof Door door && door.getHalf() == Bisected.Half.BOTTOM;
+        boolean rightDoor = rightLower.getBlockData() instanceof Door door && door.getHalf() == Bisected.Half.BOTTOM;
+        int leftSolid = (leftLower.getType().isOccluding() ? 1 : 0)
+                + (leftLower.getRelative(BlockFace.UP).getType().isOccluding() ? 1 : 0);
+        int rightSolid = (rightLower.getType().isOccluding() ? 1 : 0)
+                + (rightLower.getRelative(BlockFace.UP).getType().isOccluding() ? 1 : 0);
+        return PlacementHinge.right(facing.getModX(), facing.getModZ(), leftSolid, rightSolid,
+                leftDoor, rightDoor, request.cursorX(), request.cursorZ()) ? Door.Hinge.RIGHT : Door.Hinge.LEFT;
     }
 
     private static boolean isDoorMaterial(Material material) {
@@ -503,9 +799,11 @@ public final class BlockMutationService {
         BlockData data = block.getBlockData();
 
         org.bukkit.block.Block canonicalBlock = canonicalInteractionBlock(block, data);
-        if (isDuplicateBlockInteraction(request.playerId(), request.action(), canonicalBlock)) {
+        if (isDuplicateBlockInteraction(request, canonicalBlock)) {
+            org.bukkit.block.Block paired = canonicalBlock.getBlockData() instanceof Door
+                    ? pairedBreakBlock(canonicalBlock) : null;
             return BlockMutationResponse.ok("duplicate block interaction suppressed by " + config().shardId,
-                    chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                    mutationSnapshot(request, chunkX, chunkZ), publishStates("mesh-interact-duplicate", canonicalBlock, paired));
         }
 
         if (canonicalBlock != block) {
@@ -519,7 +817,15 @@ public final class BlockMutationService {
 
         boolean handled = false;
 
-        if (data instanceof Openable openable) {
+        if (data instanceof Gate gate) {
+            // Vanilla changes the facing only when opening a closed gate
+            // from the opposite direction. Closing preserves the last facing.
+            gate.setFacing(FenceGateInteraction.facingAfterUse(gate.getFacing(),
+                    horizontalFaceFromYaw(request.playerYaw()), gate.isOpen()));
+            gate.setOpen(!gate.isOpen());
+            block.setBlockData(gate, false);
+            handled = true;
+        } else if (data instanceof Openable openable) {
             openable.setOpen(!openable.isOpen());
             // Avoid applying physics on simple open/close operations; the adapter publishes the
             // exact final block-data deltas itself. This prevents visible close/open flicker from
@@ -528,6 +834,11 @@ public final class BlockMutationService {
             handled = true;
         } else if (data instanceof Powerable powerable) {
             boolean button = block.getType().name().endsWith("_BUTTON");
+            if (button && powerable.isPowered()) {
+                // Vanilla ignores additional presses until the current button releases.
+                return BlockMutationResponse.ok("Paper button already powered", mutationSnapshot(request, chunkX, chunkZ),
+                        publishStates("mesh-button-already-powered", block));
+            }
             powerable.setPowered(!powerable.isPowered());
             block.setBlockData(powerable, false);
             handled = true;
@@ -547,7 +858,7 @@ public final class BlockMutationService {
                     } catch (Exception e) {
                         plugin.getLogger().warning("button release failed at " + request.blockX() + "," + request.y() + "," + request.blockZ() + ": " + e.getMessage());
                     }
-                }, 20L);
+                }, block.getType().name().equals("STONE_BUTTON") || block.getType().name().equals("POLISHED_BLACKSTONE_BUTTON") ? 20L : 30L);
             }
         }
 
@@ -556,10 +867,8 @@ public final class BlockMutationService {
         }
 
         chunkDirtyMarker.mark(chunkX, chunkZ);
-        blockDeltaPublisher.publish(request.blockX(), request.y(), request.blockZ(), blockDataKey(block), "mesh-block-interact");
-        publishDoorOtherHalfIfNeeded(block, "mesh-door-interact-other-half");
         return BlockMutationResponse.ok("Paper block interaction accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ), publishStates("mesh-block-interact", block));
     }
 
 
@@ -609,16 +918,35 @@ public final class BlockMutationService {
 
         chunkDirtyMarker.mark(lowerBlock.getChunk().getX(), lowerBlock.getChunk().getZ());
         chunkDirtyMarker.mark(upperBlock.getChunk().getX(), upperBlock.getChunk().getZ());
-        blockDeltaPublisher.publish(upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(), blockDataKey(upperBlock), "mesh-door-interact-paired-upper");
-        blockDeltaPublisher.publish(lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(), blockDataKey(lowerBlock), "mesh-door-interact-paired-lower");
+        BlockDelta authoritativeUpper = blockDeltaPublisher.publish(
+                upperBlock.getX(), upperBlock.getY(), upperBlock.getZ(),
+                blockDataKey(upperBlock), "mesh-door-interact-paired-upper");
+        BlockDelta authoritativeLower = blockDeltaPublisher.publish(
+                lowerBlock.getX(), lowerBlock.getY(), lowerBlock.getZ(),
+                blockDataKey(lowerBlock), "mesh-door-interact-paired-lower");
 
+        // Return both final states IN THE SAME RPC reply that acknowledges the
+        // interaction. Gateway must not acknowledge the client's prediction
+        // until these Paper-authored halves have been reconciled atomically.
+        java.util.List<BlockDelta> states = new java.util.ArrayList<>(2);
+        if (authoritativeUpper != null) states.add(authoritativeUpper);
+        if (authoritativeLower != null) states.add(authoritativeLower);
         return BlockMutationResponse.ok("Paper door interaction accepted by " + config().shardId,
-                chunkSnapshotMaker.snapshot(chunkX, chunkZ));
+                mutationSnapshot(request, chunkX, chunkZ), states);
     }
 
-    private boolean isDuplicateBlockInteraction(UUID playerId, String action, org.bukkit.block.Block block) {
+    private boolean isDuplicateBlockInteraction(BlockMutationRequest request, org.bukkit.block.Block block) {
         long now = System.currentTimeMillis();
-        String key = playerId + ":" + action + ":" + block.getWorld().getUID() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
+        if (!request.includeSnapshot()) {
+            // Local Gateway packets are sequence-tracked and main-hand filtered.
+            // Suppress only an actual replay of the same mesh request, not a new click.
+            recentLocalInteractions.entrySet().removeIf(entry -> now - entry.getValue() > 5_000L);
+            InteractionIdentity identity = new InteractionIdentity(request.playerId(), request.sequence(),
+                    block.getX(), block.getY(), block.getZ());
+            return recentLocalInteractions.putIfAbsent(identity, now) != null;
+        }
+        // Preserve the legacy portal interaction policy until portal prediction is reconciled.
+        String key = request.playerId() + ":" + request.action() + ":" + block.getWorld().getUID() + ":" + block.getX() + ":" + block.getY() + ":" + block.getZ();
         Long previous = recentBlockInteractions.put(key, now);
         recentBlockInteractions.entrySet().removeIf(entry -> now - entry.getValue() > BLOCK_INTERACTION_DEDUP_MILLIS * 4L);
         return previous != null && now - previous <= BLOCK_INTERACTION_DEDUP_MILLIS;
@@ -640,7 +968,7 @@ public final class BlockMutationService {
     }
 
     private static String blockDataKey(org.bukkit.block.Block block) {
-        return block.getBlockData().getAsString(true);
+        return block.getBlockData().getAsString(false);
     }
 
 

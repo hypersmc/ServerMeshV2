@@ -12,6 +12,7 @@ import net.minestom.server.network.packet.client.play.ClientCloseWindowPacket;
 import net.minestom.server.network.packet.client.play.ClientNameItemPacket;
 import net.minestom.server.network.packet.client.play.ClientPlaceRecipePacket;
 import net.minestom.server.network.packet.client.play.ClientPlayerDiggingPacket;
+import net.minestom.server.network.packet.client.play.ClientPlayerBlockPlacementPacket;
 import net.minestom.server.network.packet.server.play.CloseWindowPacket;
 import net.minestom.server.network.packet.server.play.HeldItemChangePacket;
 import net.minestom.server.network.packet.server.play.OpenWindowPacket;
@@ -36,9 +37,39 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.S
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRenameItemPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundSetCreativeModeSlotPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemOnPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSetCarriedItemPacket;
 
+import net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket;
+import net.minestom.server.network.packet.client.play.ClientRecipeBookSeenRecipePacket;
+import net.minestom.server.network.packet.client.play.ClientSetRecipeBookStatePacket;
+import net.minestom.server.network.packet.server.play.DeclareRecipesPacket;
+import net.minestom.server.network.packet.server.play.RecipeBookAddPacket;
+import net.minestom.server.network.packet.server.play.RecipeBookRemovePacket;
+import net.minestom.server.network.packet.server.play.RecipeBookSettingsPacket;
+import net.minestom.server.network.packet.server.play.PlaceGhostRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundUpdateRecipesPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookAddPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookRemovePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.ClientboundRecipeBookSettingsPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundPlaceGhostRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundSetBeaconPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRecipeBookSeenRecipePacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundRecipeBookChangeSettingsPacket;
+import org.geysermc.mcprotocollib.protocol.data.game.recipe.display.RecipeDisplayEntry;
+
+import net.minestom.server.network.packet.client.play.ClientWindowSlotStatePacket;
+import net.minestom.server.network.packet.server.play.BlockActionPacket;
+import net.minestom.server.network.packet.server.play.WorldEventPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerSlotStateChangedPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundBlockEventPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelEventPacket;
+
 import java.util.function.Function;
+import java.util.OptionalInt;
+import java.util.Map;
+import net.kyori.adventure.key.Key;
+import org.geysermc.mcprotocollib.protocol.data.game.item.component.HolderSet;
 
 /**
  * Lossless wire-format conversion between the pinned Minestom and MCProtocolLib
@@ -123,8 +154,85 @@ final class PaperContainerPacketBridge {
         return new ServerboundSetCarriedItemPacket(packet.slot());
     }
 
+    static ServerboundUseItemOnPacket toBackend(ClientPlayerBlockPlacementPacket packet) {
+        return decodeBackend(packet, ClientPlayerBlockPlacementPacket.SERIALIZER, ServerboundUseItemOnPacket::new);
+    }
+
     static ServerboundPlayerActionPacket toBackend(ClientPlayerDiggingPacket packet) {
         return decodeBackend(packet, ClientPlayerDiggingPacket.SERIALIZER, ServerboundPlayerActionPacket::new);
+    }
+
+    static ServerboundContainerSlotStateChangedPacket toBackend(ClientWindowSlotStatePacket packet) {
+        return new ServerboundContainerSlotStateChangedPacket(packet.slot(), packet.windowId(), packet.newState());
+    }
+
+    static BlockActionPacket toFrontend(ClientboundBlockEventPacket packet) {
+        return decodeFrontend(packet, BlockActionPacket.SERIALIZER);
+    }
+
+    static WorldEventPacket toFrontend(ClientboundLevelEventPacket packet) {
+        return decodeFrontend(packet, WorldEventPacket.SERIALIZER);
+    }
+
+    static ServerboundSetBeaconPacket toBackend(ClientSetBeaconEffectPacket packet) {
+        return decodeBackend(packet, ClientSetBeaconEffectPacket.SERIALIZER, ServerboundSetBeaconPacket::new);
+    }
+
+    static ServerboundRecipeBookSeenRecipePacket toBackend(ClientRecipeBookSeenRecipePacket packet) {
+        return new ServerboundRecipeBookSeenRecipePacket(packet.index());
+    }
+
+    static ServerboundRecipeBookChangeSettingsPacket toBackend(ClientSetRecipeBookStatePacket packet) {
+        return decodeBackend(packet, ClientSetRecipeBookStatePacket.SERIALIZER, ServerboundRecipeBookChangeSettingsPacket::new);
+    }
+
+    static DeclareRecipesPacket toFrontend(ClientboundUpdateRecipesPacket packet) {
+        return toFrontend(packet, Map.of());
+    }
+
+    static DeclareRecipesPacket toFrontend(ClientboundUpdateRecipesPacket packet, Map<Key, int[]> itemTags) {
+        var recipes = packet.getStonecutterRecipes().stream().map(recipe ->
+                new ClientboundUpdateRecipesPacket.SelectableRecipe(
+                        new org.geysermc.mcprotocollib.protocol.data.game.recipe.Ingredient(
+                                PaperRecipeIngredients.expand(recipe.input().getValues(), itemTags)),
+                        recipe.recipe())).toList();
+        return decodeFrontend(new ClientboundUpdateRecipesPacket(packet.getItemSets(), recipes),
+                DeclareRecipesPacket.SERIALIZER);
+    }
+
+    static RecipeBookAddPacket toFrontend(ClientboundRecipeBookAddPacket packet) {
+        return toFrontend(packet, Map.of());
+    }
+
+    static RecipeBookAddPacket toFrontend(ClientboundRecipeBookAddPacket packet, Map<Key, int[]> itemTags) {
+        // MCProtocolLib 1.21.7-1 reads optional recipe group as wireValue - 1
+        // but writes it without adding 1. Correct that only in the temporary
+        // codec input, without modifying the original backend packet.
+        var entries = packet.getEntries().stream().map(entry -> {
+            var c = entry.contents();
+            var group = c.group().isPresent() ? OptionalInt.of(c.group().getAsInt() + 1) : OptionalInt.empty();
+            // Minestom's pinned Ingredient decoder accepts explicit item IDs only.
+            // Expand using this Paper connection's own registry tag snapshot.
+            java.util.List<HolderSet> requirements = c.craftingRequirements() == null ? null
+                    : c.craftingRequirements().stream()
+                        .map(ingredient -> PaperRecipeIngredients.expand(ingredient, itemTags)).toList();
+            return new ClientboundRecipeBookAddPacket.Entry(
+                    new RecipeDisplayEntry(c.id(), c.display(), group, c.category(), requirements),
+                    entry.notification(), entry.highlight());
+        }).toList();
+        return decodeFrontend(new ClientboundRecipeBookAddPacket(entries, packet.isReplace()), RecipeBookAddPacket.SERIALIZER);
+    }
+
+    static RecipeBookRemovePacket toFrontend(ClientboundRecipeBookRemovePacket packet) {
+        return decodeFrontend(packet, RecipeBookRemovePacket.SERIALIZER);
+    }
+
+    static RecipeBookSettingsPacket toFrontend(ClientboundRecipeBookSettingsPacket packet) {
+        return decodeFrontend(packet, RecipeBookSettingsPacket.SERIALIZER);
+    }
+
+    static PlaceGhostRecipePacket toFrontend(ClientboundPlaceGhostRecipePacket packet) {
+        return decodeFrontend(packet, PlaceGhostRecipePacket.SERIALIZER);
     }
 
     private static <T> T decodeFrontend(MinecraftPacket packet, NetworkBuffer.Type<T> serializer) {

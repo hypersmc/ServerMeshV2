@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.servermesh</groupId>
         <artifactId>servermesh-v2</artifactId>
-        <version>0.2.5.5</version>
+        <version>0.2.6.36</version>
     </parent>
 
     <artifactId>servermesh-node-paper-adapter</artifactId>
@@ -65,6 +65,19 @@
                 <artifactId>maven-shade-plugin</artifactId>
                 <configuration>
                     <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <!-- Signed dependency metadata is invalid after Maven Shade rewrites the archive. -->
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                        <exclude>META-INF/*.EC</exclude>
+                                        <exclude>META-INF/INDEX.LIST</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
                     <relocations>
                         <relocation>
                             <pattern>com.fasterxml.jackson</pattern>

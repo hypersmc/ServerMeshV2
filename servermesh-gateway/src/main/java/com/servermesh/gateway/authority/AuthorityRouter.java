@@ -89,10 +89,10 @@ public final class AuthorityRouter {
             }
         } else if (config.freezePlayersWhenAuthorityShardUnavailable) {
             frozenPlayers.add(player.getUuid());
-            player.sendMessage(Component.text("ServerMesh authority shard unavailable at login: " + owner.shardId()));
+            if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh authority shard unavailable at login: " + owner.shardId()));
         }
         replicateShadows(player, spawn, true, owner.shardId(), 0L);
-        player.sendMessage(Component.text("ServerMesh authority: " + owner.shardId()));
+        if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh authority: " + owner.shardId()));
     }
 
     public void playerMoved(Player player, Pos newPosition, boolean onGround) {
@@ -113,7 +113,7 @@ public final class AuthorityRouter {
 
         if (config.freezePlayersWhenAuthorityShardUnavailable && previousShardId != null && !healthMonitor.isOnline(previousShardId)) {
             frozenPlayers.add(playerId);
-            player.sendActionBar(Component.text(frozenReason(player)));
+            if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text(frozenReason(player)));
             return;
         }
 
@@ -121,7 +121,7 @@ public final class AuthorityRouter {
         logAuthorityDecision(dimension, newPosition, previousShardId, rawOwner, owner);
 
         if (!healthMonitor.isOnline(owner.shardId())) {
-            player.sendActionBar(Component.text("Mesh shard unavailable: " + owner.shardId()
+            if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text("Mesh shard unavailable: " + owner.shardId()
                     + " (" + healthMonitor.stateName(owner.shardId()) + ") | x=" + String.format("%.1f", newPosition.x())));
             return;
         }
@@ -138,7 +138,7 @@ public final class AuthorityRouter {
                         .map(previous -> routeInput(player, previous, newPosition, onGround))
                         .orElseGet(() -> currentSequence(playerId));
                 replicateShadows(player, newPosition, onGround, previousShardIdForLambda, sequence);
-                player.sendActionBar(Component.text("Mesh shard: " + previousShardIdForLambda + " | border cooldown | x=" + String.format("%.1f", newPosition.x())));
+                if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text("Mesh shard: " + previousShardIdForLambda + " | border cooldown | x=" + String.format("%.1f", newPosition.x())));
                 return;
             }
             boolean handedOff = handoff(player, previousShardIdForLambda, owner, newPosition, onGround);
@@ -149,7 +149,7 @@ public final class AuthorityRouter {
                 directory.byId(dimensionForLambda, previousShardIdForLambda)
                         .filter(previous -> healthMonitor.isOnline(previous.shardId()))
                         .ifPresent(previous -> routeInput(player, previous, newPosition, onGround));
-                player.sendActionBar(Component.text("Mesh shard: " + previousShardIdForLambda + " | handoff pending/failed | x=" + String.format("%.1f", newPosition.x())));
+                if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text("Mesh shard: " + previousShardIdForLambda + " | handoff pending/failed | x=" + String.format("%.1f", newPosition.x())));
                 return;
             }
         }
@@ -159,7 +159,7 @@ public final class AuthorityRouter {
         ShardRoute activeOwner = directory.byId(dimension, activeShardId).orElse(owner);
         long sequence = routeInput(player, activeOwner, newPosition, onGround);
         Set<String> shadows = replicateShadows(player, newPosition, onGround, activeOwner.shardId(), sequence);
-        player.sendActionBar(Component.text("Mesh shard: " + activeOwner.shardId()
+        if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text("Mesh shard: " + activeOwner.shardId()
                 + " | shadows: " + (shadows.isEmpty() ? "none" : String.join(",", shadows))
                 + " | x=" + String.format("%.1f", newPosition.x())));
     }
@@ -303,8 +303,8 @@ public final class AuthorityRouter {
             String authorityShardId = authoritativeShardByPlayer.get(player.getUuid());
             if (shardId.equals(authorityShardId) && config.freezePlayersWhenAuthorityShardUnavailable) {
                 frozenPlayers.add(player.getUuid());
-                player.sendMessage(Component.text("ServerMesh froze you because your authority shard is " + stateName + ": " + shardId));
-                player.sendActionBar(Component.text(frozenReason(player)));
+                if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh froze you because your authority shard is " + stateName + ": " + shardId));
+                if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text(frozenReason(player)));
             }
         }
     }
@@ -342,7 +342,7 @@ public final class AuthorityRouter {
                 frozenPlayers.remove(playerId);
                 routeInput(player, shard, player.getPosition(), player.isOnGround());
                 replicateShadows(player, player.getPosition(), player.isOnGround(), shard.shardId(), currentSequence(playerId));
-                player.sendMessage(Component.text("ServerMesh authority restored on " + shard.shardId()));
+                if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh authority restored on " + shard.shardId()));
                 System.out.printf("[gateway] restored player authority for %s on recovered shard %s%n",
                         player.getUsername(), shard.shardId());
             } else {
@@ -393,7 +393,7 @@ public final class AuthorityRouter {
         shadowedShardIdsByPlayer.remove(playerId);
         frozenPlayers.remove(playerId);
         playerJoined(player, position);
-        player.sendMessage(Component.text("ServerMesh corrected stale cross-dimension authority "
+        if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh corrected stale cross-dimension authority "
                 + staleShardId + " -> " + correctOwner.shardId()));
     }
 
@@ -514,7 +514,7 @@ public final class AuthorityRouter {
 
         authoritativeShardByPlayer.put(playerId, newOwner.shardId());
         lastHandoffMillisByPlayer.put(playerId, System.currentTimeMillis());
-        player.sendMessage(Component.text("ServerMesh player authority handoff: " + previousShardId + " -> " + newOwner.shardId()));
+        if (!config.playerStatusTitlesEnabled) player.sendMessage(Component.text("ServerMesh player authority handoff: " + previousShardId + " -> " + newOwner.shardId()));
         System.out.printf("[gateway] player authority handoff %s: %s -> %s at %.2f %.2f %.2f%n",
                 player.getUsername(), previousShardId, newOwner.shardId(), position.x(), position.y(), position.z());
         return true;

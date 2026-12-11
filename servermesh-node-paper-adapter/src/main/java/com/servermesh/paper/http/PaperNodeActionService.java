@@ -45,6 +45,7 @@ import com.servermesh.common.world.BlockMutationRequest;
 import com.servermesh.common.world.BlockMutationResponse;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.common.world.ChunkSnapshotRequest;
+import com.servermesh.common.world.WorldIdentity;
 import com.servermesh.common.world.PrewarmChunksRequest;
 import com.servermesh.common.world.PortalResolveRequest;
 import com.servermesh.common.world.PortalResolveResponse;
@@ -64,6 +65,9 @@ import com.servermesh.paper.portal.PaperPortalService;
 import com.servermesh.paper.workstation.WorkstationActionService;
 
 import org.bukkit.World;
+import org.bukkit.GameRule;
+import com.servermesh.common.world.WorldEnvironmentSnapshot;
+import org.bukkit.Bukkit;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -76,9 +80,10 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 /**
- * HTTP and persistent-transport action facade for the Paper adapter node API.
+ * Transport-neutral action facade for the authenticated TCP Paper adapter node API.
  */
-public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Actions {
+public final class PaperNodeActionService implements PaperNodeActions {
+    private volatile WorldIdentity worldIdentity;
     private final ObjectMapper mapper;
     private final Supplier<PaperNodeConfig> configSupplier;
     private final Supplier<World> worldSupplier;
@@ -131,6 +136,38 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
         this.portals = portals;
     }
 
+    /**
+     * Called on the Bukkit main thread at startup and periodically thereafter.
+     * A persistent-transport worker only reads the resulting immutable snapshot.
+     */
+    public void refreshWorldIdentity() {
+        try {
+            World loaded = world();
+            String generator = loaded.getGenerator() == null
+                    ? "vanilla" : loaded.getGenerator().getClass().getName();
+            List<String> datapacks = Bukkit.getDatapackManager().getEnabledPacks().stream()
+                    .map(pack -> pack.getName()).sorted().distinct().toList();
+            WorldIdentity next = new WorldIdentity(
+                    Bukkit.getMinecraftVersion(), config().dimension,
+                    loaded.getEnvironment().name(), loaded.getSeed(), loaded.getMinHeight(), loaded.getMaxHeight(),
+                    generator, datapacks);
+            if (!next.equals(worldIdentity)) {
+                System.out.printf("[paper-adapter] loaded world identity shard=%s version=%s dimension=%s environment=%s seed=%d buildHeight=%d..%d generator=%s datapacks=%s%n",
+                        config().shardId, next.minecraftVersion(), next.dimension(), next.environment(),
+                        next.seed(), next.minY(), next.maxY(), next.generator(), next.enabledDatapacks());
+            }
+            worldIdentity = next;
+        } catch (RuntimeException e) {
+            // Never keep advertising a previously valid identity if the world
+            // unloads or its metadata can no longer be observed.
+            if (worldIdentity != null) {
+                System.err.printf("[paper-adapter] loaded world identity unavailable shard=%s: %s%n",
+                        config().shardId, e.getMessage());
+            }
+            worldIdentity = null;
+        }
+    }
+
     public MeshNodeStatus buildStatusSnapshot() {
         PaperNodeConfig config = config();
         List<MeshEntitySnapshot> entitySnapshots = List.of();
@@ -152,12 +189,18 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
                 players.authoritySnapshots(),
                 players.shadowSnapshots(),
                 players.preparedSnapshots(),
-                entitySnapshots
+                entitySnapshots,
+                worldIdentity
         );
     }
 
     public Object handlePersistentRequest(String operation, JsonNode body) throws Exception {
         return switch (operation) {
+            case MeshNodeEndpoints.WORLD_ENVIRONMENT_GET -> runSync(this::captureWorldEnvironment);
+            case MeshNodeEndpoints.WORLD_ENVIRONMENT_APPLY -> runSync(() ->
+                    applyWorldEnvironment(mapper.treeToValue(body, WorldEnvironmentSnapshot.class)));
+            case MeshNodeEndpoints.PREWARM_CHUNKS -> prewarmChunks(mapper.treeToValue(body, PrewarmChunksRequest.class));
+            case MeshNodeEndpoints.BLOCK_MUTATE -> mutateBlock(mapper.treeToValue(body, BlockMutationRequest.class));
             case MeshNodeEndpoints.PLAYER_PREPARE_IMPORT -> preparePlayerImport(mapper.treeToValue(body, PlayerAuthorityRequest.class));
             case MeshNodeEndpoints.PLAYER_PROMOTE -> promotePlayer(mapper.treeToValue(body, PlayerAuthorityRequest.class));
             case MeshNodeEndpoints.PLAYER_DEMOTE -> {
@@ -193,6 +236,39 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
             case MeshNodeEndpoints.ENTITIES_NEAR -> runSync(() -> entitiesNear(mapper.treeToValue(body, EntityStreamRequest.class)));
             default -> throw new IllegalArgumentException("unsupported persistent operation: " + operation);
         };
+    }
+
+    private WorldEnvironmentSnapshot captureWorldEnvironment() {
+        World w = world();
+        return new WorldEnvironmentSnapshot(config().dimension, w.getFullTime(),
+                Boolean.TRUE.equals(w.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE)),
+                Boolean.TRUE.equals(w.getGameRuleValue(GameRule.DO_WEATHER_CYCLE)),
+                w.hasStorm(), w.isThundering(), Math.max(0, w.getWeatherDuration()),
+                Math.max(0, w.getThunderDuration()), Math.max(0, w.getClearWeatherDuration()));
+    }
+
+    private Ack applyWorldEnvironment(WorldEnvironmentSnapshot desired) {
+        if (desired == null || !desired.dimension().equals(config().dimension))
+            return Ack.fail("world environment dimension mismatch");
+        World w = world();
+        if (!java.util.Objects.equals(w.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE), desired.daylightCycle()))
+            w.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, desired.daylightCycle());
+        if (!java.util.Objects.equals(w.getGameRuleValue(GameRule.DO_WEATHER_CYCLE), desired.weatherCycle()))
+            w.setGameRule(GameRule.DO_WEATHER_CYCLE, desired.weatherCycle());
+        if (desired.needsTimeCorrection(w.getFullTime())) w.setFullTime(desired.fullTime());
+        boolean weatherChanged = w.hasStorm() != desired.storm() || w.isThundering() != desired.thunder();
+        if (w.hasStorm() != desired.storm()) w.setStorm(desired.storm());
+        if (w.isThundering() != desired.thunder()) w.setThundering(desired.thunder());
+        // Bukkit resets duration when changing weather; restore the source timers last.
+        if (weatherChanged || WorldEnvironmentSnapshot.timerDiffers(w.getWeatherDuration(), desired.weatherDuration()))
+            w.setWeatherDuration(desired.weatherDuration());
+        if (weatherChanged || WorldEnvironmentSnapshot.timerDiffers(w.getThunderDuration(), desired.thunderDuration()))
+            w.setThunderDuration(desired.thunderDuration());
+        if (weatherChanged || WorldEnvironmentSnapshot.timerDiffers(w.getClearWeatherDuration(), desired.clearWeatherDuration()))
+            w.setClearWeatherDuration(desired.clearWeatherDuration());
+        if (w.hasStorm() != desired.storm() || w.isThundering() != desired.thunder())
+            return Ack.fail("weather change was rejected by Paper");
+        return Ack.ok("world environment synchronized");
     }
 
     @Override
@@ -251,6 +327,25 @@ public final class PaperNodeActionService implements PaperHttpRouteRegistrar.Act
             throw new IllegalArgumentException("chunk is outside shard bounds: " + request.chunkX() + "," + request.chunkZ());
         }
         return runSync(() -> chunkSnapshots.makeChunkSnapshot(request.chunkX(), request.chunkZ()));
+    }
+
+    /**
+     * Native TCP two-stage capture: ownership and all live Bukkit reads stay
+     * on the Paper sync runner. Completion performs only immutable-snapshot
+     * palette scanning on the bounded encoding worker.
+     */
+    public PaperChunkSnapshotService.PreparedNativeChunk prepareNativeChunk(
+            ChunkSnapshotRequest request) throws Exception {
+        PaperNodeConfig config = config();
+        if (!config.ownsChunkWithOverlap(request.chunkX(), request.chunkZ())) {
+            throw new IllegalArgumentException("chunk is outside shard bounds: "
+                    + request.chunkX() + "," + request.chunkZ());
+        }
+        return runSync(() -> chunkSnapshots.prepareNativeChunk(request.chunkX(), request.chunkZ()));
+    }
+
+    public ChunkSnapshot completeNativeChunk(PaperChunkSnapshotService.PreparedNativeChunk captured) {
+        return chunkSnapshots.completeNativeChunk(captured);
     }
 
     @Override

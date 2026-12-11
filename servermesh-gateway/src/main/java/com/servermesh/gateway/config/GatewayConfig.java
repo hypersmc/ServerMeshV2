@@ -10,6 +10,14 @@ import java.util.List;
 public final class GatewayConfig {
     public String listenHost = "0.0.0.0";
     public int listenPort = 25565;
+
+    /**
+     * "mojang" (default): authenticated Minecraft Java accounts, with online-mode
+     * encryption and Mojang session server validation before any Player is created.
+     * "offline-local": unverified developer sessions, only when listening on loopback.
+     * Paper private backends remain online-mode=false and require admission tickets.
+     */
+    public String playerAuthenticationMode = "mojang";
     public double spawnX = -8.5;
     public double spawnY = 82.0;
     public double spawnZ = 0.5;
@@ -22,11 +30,37 @@ public final class GatewayConfig {
     /** Dimension used for the configured spawn coordinates. */
     public String spawnDimension = MeshDimension.OVERWORLD;
 
-    /** Transport adapter used by the gateway for request/reply node calls. Current demo supports http-json. */
-    public String nodeTransport = "http-json";
+    /** Expected loaded-world identity. Disabled until all shards have been audited and configured. */
+    public WorldProfileSettings worldProfile = new WorldProfileSettings();
+
+    /** One fixed Paper environment source per mesh dimension; first configured route by default. */
+    public boolean worldEnvironmentSyncEnabled = true;
+    public java.util.Map<String, String> worldEnvironmentLeaders = new java.util.LinkedHashMap<>();
+
+    /** Strict internal mTLS request/reply; HTTP fallback is no longer supported. */
+    public String nodeTransport = "tcp-only";
+
+    /** Automatically provision container-local CA and shard enrollment tokens, no host access. */
+    public boolean autoMeshCertificates = true;
+
+    /** Experimental v1 native TCP binary chunk transfers over a dedicated data socket on port 25700. */
+    public boolean chunkSnapshotBinaryTransportEnabled = true;
+
+    /** Optional in automatic mTLS mode: each shard uses its enrollment token as native HMAC key.
+     * With external/manually managed TLS certificates, configure a random 32+ character
+     * value and use the exact same value on all Paper nativeChunkTransport settings. */
+    public String nativeChunkTransportSharedSecret = "";
+
+    /** Per-chunk native data request timeout. */
+    public long nativeChunkTransportTimeoutMillis = 8000L;
+
+    /** Opt-in window/teleport/native chunk saturation diagnostics; no transport behavior changes. */
+    public boolean chunkStreamDiagnosticsEnabled = false;
 
     /** Create one private Minecraft protocol session to the authoritative Paper shard for each gateway player. */
     public boolean backendPlayerSessionsEnabled = true;
+    /** Relay the active real Paper session's clock and weather instead of Gateway's clock. */
+    public boolean backendPlayerEnvironmentRelayEnabled = true;
 
     /** Route IDs that provide the v0.2.x private Paper player endpoint. Empty means try every shard. */
     public List<String> backendPlayerSessionShardIds = new ArrayList<>();
@@ -98,7 +132,7 @@ public final class GatewayConfig {
     public boolean persistentTransportPreferredForHealth = true;
 
     /** Allow HTTP /health as a fallback until all node implementations use persistent status. */
-    public boolean persistentTransportHealthFallbackToHttp = true;
+    public boolean persistentTransportHealthFallbackToHttp = false;
 
     /** Maximum age of a persistent STATUS message before the shard is considered unhealthy. */
     public long persistentTransportHeartbeatTimeoutMillis = 3000L;
@@ -110,16 +144,28 @@ public final class GatewayConfig {
     public long persistentTransportRequestTimeoutMillis = 1500L;
 
     /** Fall back to HTTP if a persistent request fails or times out. Keep true while migrating. */
-    public boolean persistentTransportRequestReplyFallbackToHttp = true;
+    public boolean persistentTransportRequestReplyFallbackToHttp = false;
 
     /** Optional: route frequent /entities/near and /players/near polling through persistent request/reply. */
-    public boolean persistentTransportUseForStreamingQueries = false;
+    public boolean persistentTransportUseForStreamingQueries = true;
+
+    /** Opt in to sending chunk prewarm requests on persistent control TCP instead of HTTP. */
+    public boolean persistentTransportUseForPrewarm = true;
+
+    /** Opt in to block mutation request/reply over control TCP (large snapshot reply).
+     * An ambiguous TCP mutation is never automatically retried over HTTP. */
+    public boolean persistentTransportUseForBlockMutations = true;
+
+    /** Give a large authoritative mutation snapshot more time than small controls. */
+    public long persistentTransportBlockMutationTimeoutMillis = 8000L;
 
     /** Apply Paper/plugin-originated live block deltas pushed over the persistent transport. */
     public boolean paperLiveBlockBridgeEnabled = true;
 
     /** Log every live block delta applied by the gateway. Useful for testing plugin/world-originated changes. */
     public boolean paperLiveBlockBridgeDebug = false;
+    /** Permit per-player opt-in visual ownership diagnostics. */
+    public boolean shardBorderDebug = true;
 
     /** Apply Paper/native entity deltas pushed over the persistent transport. */
     public boolean paperEntityDeltaBridgeEnabled = true;
@@ -192,6 +238,9 @@ public final class GatewayConfig {
 
     /** Minimum interval between waiting-status messages sent to a held player. */
     public long safeJoinStatusIntervalMillis = 1000L;
+
+    /** Centered mesh connection/recovery status instead of routine chat and action-bar diagnostics. */
+    public boolean playerStatusTitlesEnabled = true;
 
     /** Center-plus-neighbor chunk radius that must be authoritative before an unavailable-authority hold releases. */
     public int authorityUnavailableHoldCollisionRadiusChunks = 1;

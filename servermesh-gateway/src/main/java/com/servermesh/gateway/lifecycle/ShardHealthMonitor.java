@@ -32,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -70,6 +71,9 @@ public final class ShardHealthMonitor implements AutoCloseable {
     private final RegionDirectory directory;
     private final MeshNodeClient shardClient;
     private final PersistentNodeRegistry persistentRegistry;
+    private final WorldProfileGuard worldProfileGuard;
+    private final Map<String, ShardRoute> routesByShardId = new ConcurrentHashMap<>();
+    private final Map<String, String> reportedProfileRejects = new ConcurrentHashMap<>();
     private final GatewayDimensionInstances instances;
     private final PlayerDimensionManager playerDimensions;
     private final BlockEntityStore blockEntityStore;
@@ -78,6 +82,13 @@ public final class ShardHealthMonitor implements AutoCloseable {
         thread.setDaemon(true);
         return thread;
     });
+    private static final int MAX_PENDING_CHUNK_REPAIRS = 512;
+    private final ScheduledExecutorService chunkRepairScheduler = Executors.newScheduledThreadPool(2, r -> {
+        Thread thread = new Thread(r, "servermesh-failed-chunk-repair");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Set<String> pendingChunkRepairs = ConcurrentHashMap.newKeySet();
     private final Map<String, State> stateByShard = new ConcurrentHashMap<>();
     private final Map<String, Integer> consecutiveHealthFailures = new ConcurrentHashMap<>();
     private final Map<String, Integer> consecutiveHealthSuccesses = new ConcurrentHashMap<>();
@@ -107,10 +118,14 @@ public final class ShardHealthMonitor implements AutoCloseable {
         this.directory = Objects.requireNonNull(directory, "directory");
         this.shardClient = Objects.requireNonNull(shardClient, "shardClient");
         this.persistentRegistry = persistentRegistry;
+        this.worldProfileGuard = new WorldProfileGuard(config.worldProfile, persistentRegistry,
+                net.minestom.server.MinecraftServer.VERSION_NAME, directory.shards(),
+                config.persistentTransportHeartbeatTimeoutMillis);
         this.instances = Objects.requireNonNull(instances, "instances");
         this.playerDimensions = playerDimensions;
         this.blockEntityStore = Objects.requireNonNull(blockEntityStore, "blockEntityStore");
         for (ShardRoute shard : directory.shards()) {
+            routesByShardId.put(shard.shardId(), shard);
             stateByShard.put(shard.shardId(), State.UNKNOWN);
             consecutiveHealthFailures.put(shard.shardId(), 0);
             consecutiveHealthSuccesses.put(shard.shardId(), 0);
@@ -135,7 +150,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
     }
 
     public boolean isOnline(String shardId) {
-        return stateByShard.getOrDefault(shardId, State.UNKNOWN) == State.ONLINE;
+        return stateByShard.getOrDefault(shardId, State.UNKNOWN) == State.ONLINE
+                && profileCompatible(shardId);
     }
 
     public boolean isOffline(String shardId) {
@@ -144,11 +160,41 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
     public boolean isUnavailable(String shardId) {
         State state = stateByShard.getOrDefault(shardId, State.UNKNOWN);
+        // A configured world profile is fail-closed, including before the
+        // first STATUS heartbeat and during disconnects/identity changes.
+        ShardRoute route = routesByShardId.get(shardId);
+        if (worldProfileGuard.enforces(route)) {
+            return state != State.ONLINE || !profileCompatible(shardId);
+        }
         return state == State.OFFLINE || state == State.RECOVERING;
     }
 
+    private boolean profileCompatible(String shardId) {
+        if (!worldProfileGuard.enabled()) return true;
+        ShardRoute route = routesByShardId.get(shardId);
+        return route != null && worldProfileGuard.check(route).compatible();
+    }
+
+    /** Human-readable admission status; never suggests a mismatched shard is online. */
     public String stateName(String shardId) {
-        return stateByShard.getOrDefault(shardId, State.UNKNOWN).name().toLowerCase();
+        ShardRoute route = routesByShardId.get(shardId);
+        if (worldProfileGuard.enforces(route)) {
+            WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(route);
+            if (!assessment.compatible()) {
+                return "world-" + assessment.status().name().toLowerCase(java.util.Locale.ROOT);
+            }
+        }
+        return stateByShard.getOrDefault(shardId, State.UNKNOWN).name().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Safe for in-game diagnostics: returns status names, not world seeds or paths. */
+    public Map<String, String> worldProfileStates() {
+        Map<String, String> results = new java.util.LinkedHashMap<>();
+        for (ShardRoute shard : directory.shards()) {
+            WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(shard);
+            results.put(shard.shardId(), assessment.status().name().toLowerCase(java.util.Locale.ROOT));
+        }
+        return java.util.Collections.unmodifiableMap(results);
     }
 
     /** Age of the cached health decision, or -1 when no probe has completed yet. */
@@ -167,7 +213,7 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
     /** Direct probe with a caller-specific timeout, used by first-spawn preflight to avoid a long loading screen. */
     public boolean directProbe(ShardRoute shard, long timeoutMillis) {
-        if (shard == null) {
+        if (shard == null || !worldProfileGuard.check(shard).compatible()) {
             return false;
         }
         Duration timeout = Duration.ofMillis(Math.max(50L, timeoutMillis));
@@ -189,6 +235,8 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
 
     private boolean checkShardHealth(ShardRoute shard, Duration timeout) {
+        // Do not allow HTTP health to override a failed world identity check.
+        if (!worldProfileGuard.check(shard).compatible()) return false;
         try {
             if (config.persistentTransportEnabled && config.persistentTransportPreferredForHealth && persistentRegistry != null) {
                 long heartbeatTimeout = Math.max(500L, config.persistentTransportHeartbeatTimeoutMillis);
@@ -219,12 +267,29 @@ public final class ShardHealthMonitor implements AutoCloseable {
 
         for (ShardRoute shard : directory.shards()) {
             String shardId = shard.shardId();
-            boolean healthy = checkShardHealth(shard, timeout);
+            WorldProfileGuard.Verdict profileVerdict = worldProfileGuard.check(shard);
+            if (!profileVerdict.compatible()) {
+                String prior = reportedProfileRejects.put(shardId, profileVerdict.reason());
+                if (!profileVerdict.reason().equals(prior)) {
+                    WorldProfileGuard.Assessment assessment = worldProfileGuard.assess(shard);
+                    System.err.printf("[gateway] worldProfile %s shard=%s profile=%s revision=%s reason=%s%n",
+                            assessment.status(), shardId, config.worldProfile.profileId, config.worldProfile.revision,
+                            assessment.reason());
+                }
+            } else {
+                if (reportedProfileRejects.remove(shardId) != null) {
+                    System.out.printf("[gateway] worldProfile ACCEPT shard=%s profile=%s revision=%s%n",
+                            shardId, config.worldProfile.profileId, config.worldProfile.revision);
+                }
+            }
+            boolean healthy = profileVerdict.compatible() && checkShardHealth(shard, timeout);
             State previous = stateByShard.getOrDefault(shardId, State.UNKNOWN);
 
             if (!healthy) {
                 consecutiveHealthSuccesses.put(shardId, 0);
-                int failures = consecutiveHealthFailures.merge(shardId, 1, Integer::sum);
+                int failures = profileVerdict.compatible()
+                        ? consecutiveHealthFailures.merge(shardId, 1, Integer::sum)
+                        : failureThreshold;
 
                 // Paper can briefly stall /health while the main thread is generating/loading chunks.
                 // A single missed probe must not look like a crashed shard, or every block/chunk action
@@ -596,6 +661,131 @@ public final class ShardHealthMonitor implements AutoCloseable {
         });
     }
 
+    /**
+     * Failed initial chunk generation must never become permanent diagnostic
+     * terrain. Minestom caches a generated chunk even if Generator#generate
+     * throws, so schedule an authoritative overwrite once the snapshot can
+     * be obtained. At most one pending repair per chunk; retry work does
+     * not run on the health monitor's own scheduler or the Minestom tick.
+     */
+    public void scheduleTransientChunkRepair(ShardRoute shard, int chunkX, int chunkZ, String failure) {
+        String key = shard.shardId() + ":" + chunkX + ":" + chunkZ;
+        if (pendingChunkRepairs.contains(key)) return;
+        if (pendingChunkRepairs.size() >= MAX_PENDING_CHUNK_REPAIRS) {
+            System.err.printf("[gateway] chunk repair queue full shard=%s chunk=%d,%d"
+                            + " (no fake terrain was written; repair must be retried on shard recovery)%n",
+                    shard.shardId(), chunkX, chunkZ);
+            return;
+        }
+        if (!pendingChunkRepairs.add(key)) return;
+        System.err.printf("[gateway] deferred authoritative chunk repair shard=%s chunk=%d,%d cause=%s%n",
+                shard.shardId(), chunkX, chunkZ, failure);
+        scheduleChunkRepair(shard, chunkX, chunkZ, key, 1, 400L);
+    }
+
+    private void scheduleChunkRepair(ShardRoute shard, int chunkX, int chunkZ,
+                                     String key, int attempt, long delayMillis) {
+        try {
+            chunkRepairScheduler.schedule(() -> {
+                if (!isOnline(shard.shardId())
+                        || directory.ownerForChunkIfInBounds(shard.dimension(), chunkX, chunkZ)
+                                .filter(owner -> owner.shardId().equals(shard.shardId())).isEmpty()) {
+                    // Shard recovery already rewrites all interested/loaded
+                    // chunks; never apply snapshots from an unavailable owner.
+                    pendingChunkRepairs.remove(key);
+                    return;
+                }
+                try {
+                    ChunkSnapshot snapshot = shardClient.chunkSnapshot(shard, chunkX, chunkZ);
+                    if (!isOnline(shard.shardId())) {
+                        pendingChunkRepairs.remove(key);
+                        return;
+                    }
+                    // Commit only on the Minestom instance tick and only
+                    // while this shard remains authoritative/online.
+                    applyTransientRepairSnapshot(shard, snapshot).whenComplete((committed, error) -> {
+                        if (error != null) {
+                            if (attempt == 1 || attempt % 10 == 0) {
+                                System.err.printf("[gateway] chunk repair apply retry shard=%s chunk=%d,%d"
+                                                + " attempt=%d cause=%s%n",
+                                        shard.shardId(), chunkX, chunkZ, attempt, error.getMessage());
+                            }
+                            scheduleChunkRepair(shard, chunkX, chunkZ, key, attempt + 1,
+                                    Math.min(5000L, delayMillis * 2L));
+                        } else {
+                            pendingChunkRepairs.remove(key);
+                            if (Boolean.TRUE.equals(committed)) {
+                                System.out.printf("[gateway] repaired transient chunk shard=%s chunk=%d,%d"
+                                                + " attempts=%d%n", shard.shardId(), chunkX, chunkZ, attempt);
+                            }
+                        }
+                    });
+                } catch (Exception failure) {
+                    if (attempt == 1 || attempt % 10 == 0) {
+                        System.err.printf("[gateway] deferred chunk repair retry shard=%s chunk=%d,%d attempt=%d"
+                                        + " cause=%s%n",
+                                shard.shardId(), chunkX, chunkZ, attempt, failure.getMessage());
+                    }
+                    scheduleChunkRepair(shard, chunkX, chunkZ, key, attempt + 1,
+                            Math.min(5000L, delayMillis * 2L));
+                }
+            }, delayMillis, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException closed) {
+            pendingChunkRepairs.remove(key);
+        }
+    }
+
+    private java.util.concurrent.CompletableFuture<Boolean> applyTransientRepairSnapshot(
+            ShardRoute shard, ChunkSnapshot snapshot) {
+        java.util.concurrent.CompletableFuture<Boolean> result = new java.util.concurrent.CompletableFuture<>();
+        InstanceContainer instance = instances.instance(shard.dimension());
+        instance.scheduleNextTick(inst -> {
+            if (!isOnline(shard.shardId())) {
+                result.complete(false);
+                return;
+            }
+            Chunk current = inst.getChunk(snapshot.chunkX(), snapshot.chunkZ());
+            if (current != null) {
+                try {
+                    applyRepairToLoadedChunk(shard, snapshot, current);
+                    result.complete(true);
+                } catch (Throwable error) {
+                    result.completeExceptionally(error);
+                }
+                return;
+            }
+            // The first generator may still be finishing. Wait for the same
+            // chunk to enter the Minestom cache, then update on a tick.
+            inst.loadChunk(snapshot.chunkX(), snapshot.chunkZ())
+                    .whenComplete((chunk, error) -> {
+                        if (error != null) {
+                            result.completeExceptionally(error);
+                            return;
+                        }
+                        inst.scheduleNextTick(tick -> {
+                            if (!isOnline(shard.shardId())) {
+                                result.complete(false);
+                                return;
+                            }
+                            try {
+                                applyRepairToLoadedChunk(shard, snapshot, chunk);
+                                result.complete(true);
+                            } catch (Throwable applyError) {
+                                result.completeExceptionally(applyError);
+                            }
+                        });
+                    });
+        });
+        return result;
+    }
+
+    private void applyRepairToLoadedChunk(ShardRoute shard, ChunkSnapshot snapshot, Chunk chunk) {
+        if (!isOnline(shard.shardId())) return;
+        blockEntityStore.applySnapshot(snapshot);
+        ChunkSnapshotApplier.rewriteChunkFromSnapshot(chunk, snapshot);
+        forceSendChunkToInterestedPlayers(shard.dimension(), chunk);
+    }
+
     public void logUnavailableChunkOnce(String shardId, int chunkX, int chunkZ) {
         String key = shardId + ":" + chunkX + ":" + chunkZ;
         if (offlineLogThrottle.add(key)) {
@@ -607,5 +797,7 @@ public final class ShardHealthMonitor implements AutoCloseable {
     @Override
     public void close() {
         scheduler.shutdownNow();
+        chunkRepairScheduler.shutdownNow();
+        pendingChunkRepairs.clear();
     }
 }

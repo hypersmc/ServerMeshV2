@@ -179,6 +179,124 @@ target, and resends its complete inventory after the gateway commits the new con
 
 See [`docs/PAPER_OWNED_PLAYER_INVENTORY.md`](docs/PAPER_OWNED_PLAYER_INVENTORY.md).
 
+## 0.2.6.18 — avoid door OPEN → CLOSED → OPEN prediction flicker
+
+A normal door-use packet now defers the client's block-prediction ACK until
+Paper returns both authoritative door states. Gateway validates and applies
+the two halves on one Minestom tick, sends the block corrections and only
+then acknowledges that client sequence. A short sequence fence prevents an
+older queued door push from undoing the result. The RPC contains **two
+compact block deltas**, not a full chunk. See
+[`docs/DOOR_PREDICTION_RECONCILIATION_0_2_6_18.md`](docs/DOOR_PREDICTION_RECONCILIATION_0_2_6_18.md).
+Keep PR #6 in draft pending live Minecraft confirmation.
+
+## 0.2.6.16 — no second native chunk secret in automatic mTLS mode
+
+In automatic certificate mode, leave both Gateway's
+`transport.nativeChunkTransportSharedSecret` and Paper's
+`nativeChunkTransport.sharedSecret` empty. Native binary TCP now
+uses the already-configured **per-shard enrollment token** as its independent
+HMAC key, after the Gateway verifies that shard's current mTLS identity.
+A global explicit 32+ character shared secret remains supported, and
+is still required for manually managed TLS certificates.
+
+The two shard token values in Gateway's
+`servermesh-security/enrollment-tokens.json` must be copied separately
+to their corresponding Paper `meshSecurity.enrollmentToken` fields.
+No new token or second password is needed for binary chunks.
+
+## 0.2.6.15 — shaded JAR signature hotfix
+
+The Bouncy Castle certificate libraries included signed JAR metadata that
+became invalid when Maven Shade repackaged the dependencies. All deployable
+shaded modules now remove the original `META-INF/*.SF`, `*.RSA`,
+`*.DSA` and `*.EC` files; the executable JAR has a new manifest,
+so those original signatures cannot remain valid. This fixes Java's
+`Invalid signature file digest for Manifest main attributes` startup error.
+
+Local `bash scripts/build.sh` and GitHub Actions now read and verify every
+entry in each packaged deployable JAR before declaring a build successful.
+**Do not disable JVM signature verification.** Deploy matching Gateway,
+Paper adapter and Bootstrap artifacts from 0.2.6.15.
+
+## Automatic TLS certificate enrollment for hosted servers (0.2.6.14)
+
+**No root/shell, manually generated PKCS12 files, custom environment variables,
+or new network port required.** After editing `gateway.json` with shard
+routes and restarting Gateway, it creates its private CA and per-shard
+enrollment tokens inside its own `servermesh-security/` directory.
+Paste each shard's token into its Paper adapter `meshSecurity.enrollmentToken`
+and restart Paper: the adapter generates a private key, authenticates the
+Gateway, enrolls for a signed certificate and then uses mutual TLS for normal
+control/chunk traffic. The same identity is shared with the pre-start
+Bootstrap launcher, where enabled.
+
+Adding/removing configured shards reconciles tokens and authorized identities
+automatically on **Gateway restart**. Paper verifies/renews its identity on
+**Paper restart**. Existing world folders remain untouched.
+
+Read [`docs/AUTO_MTLS_0_2_6_14.md`](docs/AUTO_MTLS_0_2_6_14.md)
+for full instructions, trust model, backups and private hosting considerations.
+
+## Gateway configuration v2 — grouped, compact and backward compatible
+
+The recommended [`configs/gateway.json`](configs/gateway.json) now uses
+`formatVersion: 2` and **63 clearly grouped options** instead of 289 flat
+settings. The full previous example is preserved in
+[`configs/gateway.full-reference.json`](configs/gateway.full-reference.json).
+Existing flat Gateway configs still load unchanged, and the startup audit
+creates a private `gateway.json.organized.json` proposal for review rather
+than overwriting real ports, world identities, credentials or shards.
+
+See [`docs/GATEWAY_CONFIG_V2_0_2_6_13.md`](docs/GATEWAY_CONFIG_V2_0_2_6_13.md)
+for section names and safe Pterodactyl migration steps.
+
+## Strict mesh TCP and mTLS (0.2.6.13)
+
+**Breaking transport migration:** Gateway and all Paper adapters must upgrade
+together. HTTP-backed node API and HTTP fallback are disabled. All mesh
+control, block mutations, health, entity queries, chunks, deltas and
+world-profile/bootstrap traffic use authenticated **TLS 1.3 TCP** on the
+existing private Gateway transport port (default 25700). The public
+Minecraft listener remains vanilla TCP, and the private Gateway-to-Paper
+Minecraft player socket requires separate TLS tunneling to gain mTLS.
+
+Ordinary block mutations send compact acknowledgments instead of re-encoding
+entire chunks, and targeted cache invalidation follows authoritative Paper
+deltas. Configure PKCS12 client/server stores and exact shard identity SANs
+before upgrading; this build refuses plaintext peers or old HTTP configs.
+
+Read [`docs/TCP_ONLY_MTLS_0_2_6_13.md`](docs/TCP_ONLY_MTLS_0_2_6_13.md)
+for certificate generation, one-time Pterodactyl environment setup, rollout,
+rollback and limitations.
+
+## Container Bootstrap (0.2.6.12)
+
+ServerMesh now ships a standalone `servermesh-bootstrap.jar` for Java 21+
+Paper hosts. After one-time Pterodactyl/Docker startup configuration, the
+launcher fetches a signed shard-scoped world profile from Gateway's existing
+private mesh port 25700, safely stages **new** vanilla Overworld worlds before
+Paper's first boot, and then supervises the regular Paper JVM. No separate
+provisioning utility is needed for later restarts. It refuses to modify old
+worlds and cannot silently replace an already-generated seed.
+
+See [`docs/CONTAINER_BOOTSTRAP_0_2_6_12.md`](docs/CONTAINER_BOOTSTRAP_0_2_6_12.md)
+for setup, security, CLI arguments and Pterodactyl-specific instructions.
+
+## World profile admission and new-shard provisioning (0.2.6.11)
+
+A Gateway World Profile can reject incompatible Paper shard seeds, Minecraft
+versions and observed generator/datapack settings before a shard joins the
+logical world. Use `/servermesh world` in-game for concise shard admission
+states. Enforcement remains disabled until explicitly configured.
+
+For a **new, never-generated** vanilla Overworld Paper shard, the dedicated
+offline `PaperShardProvisioner` command can stage the approved world seed in
+`server.properties` before first boot. It defaults to dry-run, refuses
+existing worlds and never rewrites `level.dat`. See
+[`docs/SHARD_PROVISIONING_0_2_6_11.md`](docs/SHARD_PROVISIONING_0_2_6_11.md)
+for prerequisites, the command and safety limitations.
+
 ## Build
 
 Requires Java 21 and Maven. The current project version is stored in `VERSION`; startup logs and versioned JAR names use the same value.
@@ -198,6 +316,7 @@ After building, find the deployment-ready JARs under `dist/` using stable names:
 ```text
 dist/servermesh-gateway.jar
 dist/servermesh-node-paper-adapter.jar
+dist/servermesh-bootstrap.jar
 ```
 
 The standalone demo node is only bundled when you run `bash scripts/build-without-paper.sh`, which produces a gateway + demo-node bundle instead.

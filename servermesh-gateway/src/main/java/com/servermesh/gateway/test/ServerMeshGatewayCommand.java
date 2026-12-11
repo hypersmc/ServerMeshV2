@@ -22,18 +22,20 @@ public final class ServerMeshGatewayCommand extends Command {
     private final PlayerDimensionManager playerDimensions;
     private final PlayerSafeJoinManager safeJoinManager;
     private final ShardHealthMonitor healthMonitor;
+    private final ShardBorderDebug borderDebug;
 
     public ServerMeshGatewayCommand(CoreGameplayTestManager tests,
                                     AuthorityRouter authorityRouter,
                                     PlayerDimensionManager playerDimensions,
                                     PlayerSafeJoinManager safeJoinManager,
-                                    ShardHealthMonitor healthMonitor) {
+                                    ShardHealthMonitor healthMonitor, ShardBorderDebug borderDebug) {
         super("servermesh", "sm");
         this.tests = tests;
         this.authorityRouter = authorityRouter;
         this.playerDimensions = playerDimensions;
         this.safeJoinManager = safeJoinManager;
         this.healthMonitor = healthMonitor;
+        this.borderDebug = borderDebug;
 
         setDefaultExecutor((sender, context) -> sendHelp(sender));
         ArgumentStringArray args = ArgumentType.StringArray("args");
@@ -50,8 +52,16 @@ public final class ServerMeshGatewayCommand extends Command {
             return;
         }
         String root = lower(args[0]);
+        if (root.equals("border")) {
+            borderDebug.command(player, args.length > 1 ? args[1] : "toggle");
+            return;
+        }
         if (root.equals("status")) {
             sendGatewayStatus(player);
+            return;
+        }
+        if (root.equals("world")) {
+            sendWorldProfileStatus(player);
             return;
         }
         if (!root.equals("test")) {
@@ -111,9 +121,17 @@ public final class ServerMeshGatewayCommand extends Command {
                 + " safeJoin=" + safeJoinManager.status(player)));
     }
 
+    private void sendWorldProfileStatus(Player player) {
+        player.sendMessage(Component.text("ServerMesh world profile admission:"));
+        healthMonitor.worldProfileStates().forEach((shardId, state) ->
+                player.sendMessage(Component.text(shardId + ": " + state)));
+        // Deliberately omit seed values and private node addresses from player chat.
+    }
+
     private static void sendHelp(CommandSender sender) {
         sender.sendMessage(Component.text("ServerMesh gateway commands:"));
-        sender.sendMessage(Component.text("/servermesh status"));
+        sender.sendMessage(Component.text("/servermesh status | world"));
+        sender.sendMessage(Component.text("/servermesh border [on|off|where]"));
         sender.sendMessage(Component.text("/servermesh test start core"));
         sender.sendMessage(Component.text("/servermesh test status"));
         sender.sendMessage(Component.text("/servermesh test pass [note] | partial [note] | fail [note] | skip [note]"));

@@ -6,6 +6,8 @@ import com.servermesh.common.blockentity.BlockEntitySnapshot;
 import com.servermesh.common.world.ChunkKey;
 import com.servermesh.common.world.ChunkSnapshot;
 import com.servermesh.nodeapi.transport.PersistentNodeStatusClient;
+import com.servermesh.common.security.MeshTls;
+import com.servermesh.common.security.MeshAutoNodeSecurity;
 import com.servermesh.paper.backend.BackendPlayerSessionService;
 import com.servermesh.paper.block.BlockMutationService;
 import com.servermesh.paper.blockdata.PaperBlockDataCommandDispatcher;
@@ -13,11 +15,11 @@ import com.servermesh.paper.blockentity.PaperBlockEntityService;
 import com.servermesh.paper.chunk.PaperChunkSnapshotService;
 import com.servermesh.paper.command.TestBlocksCommand;
 import com.servermesh.paper.config.PaperNodeConfig;
+import com.servermesh.paper.config.PaperConfigMigration;
 import com.servermesh.paper.entity.PaperEntityService;
 import com.servermesh.paper.event.PaperWorldEventListener;
-import com.servermesh.paper.http.PaperHttpRouteRegistrar;
-import com.servermesh.paper.http.PaperMeshHttpServer;
 import com.servermesh.paper.http.PaperNodeActionService;
+import com.servermesh.paper.transport.NativeChunkDataClient;
 import com.servermesh.paper.live.PaperLiveDeltaService;
 import com.servermesh.paper.player.PaperPlayerAuthorityService;
 import com.servermesh.paper.portal.PaperPortalService;
@@ -32,7 +34,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.NotNull;
 
-import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,11 +53,11 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     private PaperNodeConfig config;
-    private PaperMeshHttpServer http;
     private final AtomicLong blockEntityRevisionSequence = new AtomicLong();
 
     private final Map<Long, Long> simulationChunkTickets = new ConcurrentHashMap<>();
     private PersistentNodeStatusClient persistentTransport;
+    private NativeChunkDataClient nativeChunkData;
     private TestBlocksCommand testBlocksCommand;
     private PaperBlockDataCommandDispatcher blockDataCommands;
     private PaperBlockEntityService blockEntities;
@@ -73,7 +74,33 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        PaperConfigMigration.audit(this);
         reloadLocalConfig();
+        if (!config.persistentTransportEnabled
+                || !getConfig().getBoolean("nativeChunkTransport.enabled", false)) {
+            getLogger().severe("0.2.6.13 requires persistentTransport.enabled=true "
+                    + "and nativeChunkTransport.enabled=true; all HTTP mesh endpoints are disabled.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
+        try {
+            if (MeshTls.manualEnvironmentPresent()) {
+                MeshTls.context(); // advanced, externally managed certificates
+            } else {
+                String token = getConfig().getString("meshSecurity.enrollmentToken", "").trim();
+                var identity = MeshAutoNodeSecurity.prepare(getDataFolder().toPath(),
+                        config.gatewayTransportHost, config.gatewayTransportPort,
+                        config.shardId, token);
+                MeshTls.installAuto(identity, false);
+            }
+        } catch (Exception e) {
+            getLogger().severe("ServerMesh automatic mTLS setup failed: " + e.getMessage()
+                    + ". Copy this shard's enrollment token from Gateway's "
+                    + "servermesh-security/enrollment-tokens.json to "
+                    + "meshSecurity.enrollmentToken and restart this Paper container.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
         players = new PaperPlayerAuthorityService(
                 () -> config,
                 touch -> touchSimulationChunkAt(touch.x(), touch.z(), touch.reason()));
@@ -121,7 +148,18 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 () -> config,
                 this::world,
                 this::touchSimulationChunk,
-                blockEntities::blockEntitySnapshot);
+                new PaperChunkSnapshotService.BlockEntitySnapshotProvider() {
+                    @Override
+                    public com.servermesh.common.blockentity.BlockEntitySnapshot snapshot(
+                            org.bukkit.block.Block block) {
+                        return blockEntities.blockEntitySnapshot(block);
+                    }
+
+                    @Override
+                    public boolean supports(org.bukkit.Material material) {
+                        return blockEntities.supportsChunkSnapshotBlockEntity(material);
+                    }
+                });
         testBlocksCommand = new TestBlocksCommand(
                 this,
                 () -> config,
@@ -154,6 +192,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 entities::scheduleNearbyItemEntityDeltas,
                 liveDeltas::scheduleLiveBlockEntityDelta,
                 liveDeltas::nextBlockEntityDeltaSequence);
+        blockMutations.setControllingBackendPlayer(backendPlayers::isControllingBackendPlayer);
         portals = new PaperPortalService(
                 this,
                 () -> config,
@@ -176,15 +215,20 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
                 entities,
                 liveDeltas,
                 portals);
+        // Capture Bukkit world metadata on the server thread; shard STATUS reads
+        // an immutable copy instead of making off-thread Bukkit API calls.
+        nodeActions.refreshWorldIdentity();
+        Bukkit.getScheduler().runTaskTimer(this, nodeActions::refreshWorldIdentity, 20L, 20L);
+        // No Paper HTTP API is bound in TCP-only mode. All node calls use
+        // the outbound mutually authenticated persistent and chunk sockets.
+        startPersistentTransport();
         try {
-            startHttpApi();
-        } catch (Exception e) {
-            getLogger().severe("Failed to start ServerMesh Paper adapter HTTP API: " + e.getMessage());
-            e.printStackTrace();
+            startNativeChunkTransport();
+        } catch (IllegalArgumentException e) {
+            getLogger().severe("Native chunk TCP cannot start: " + e.getMessage());
             Bukkit.getPluginManager().disablePlugin(this);
             return;
         }
-        startPersistentTransport();
         Bukkit.getPluginManager().registerEvents(new PaperWorldEventListener(
                 this,
                 () -> config,
@@ -201,7 +245,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         entities.startLiveEntityDeltaStream();
         getLogger().info("ServerMesh Paper adapter ready: version=" + getDescription().getVersion()
                 + " shard=" + config.shardId
-                + " endpoint=http://" + config.host + ":" + config.controlPort
+                + " transport=mtls://" + config.gatewayTransportHost + ":" + config.gatewayTransportPort
                 + " world=" + config.worldName + " bounds=" + config.bounds
                 + " snapshotY=" + config.snapshotRangeDescription(world())
                 + " chunkCache=" + (config.chunkSnapshotCacheEnabled ? "enabled" : "disabled")
@@ -218,13 +262,13 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         if (backendPlayers != null) {
             backendPlayers.shutdown();
         }
+        if (nativeChunkData != null) {
+            nativeChunkData.close();
+            nativeChunkData = null;
+        }
         if (persistentTransport != null) {
             persistentTransport.close();
             persistentTransport = null;
-        }
-        if (http != null) {
-            http.stop();
-            http = null;
         }
     }
 
@@ -252,7 +296,7 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
             return handleTestPortalCommand(sender, args);
         }
         sender.sendMessage("ServerMesh Paper Adapter");
-        sender.sendMessage("shard=" + config.shardId + " endpoint=http://" + config.host + ":" + config.controlPort);
+        sender.sendMessage("shard=" + config.shardId + " transport=mtls://" + config.gatewayTransportHost + ":" + config.gatewayTransportPort);
         sender.sendMessage("authorityPlayers=" + players.authorityCount() + " shadows=" + players.shadowCount() + " prepared=" + players.preparedCount());
         sender.sendMessage("realBackendPlayers=" + backendPlayers.activeCount() + " pendingTickets=" + backendPlayers.pendingTicketCount()
                 + " admitted=" + backendPlayers.admittedCount() + " onlineModeCompatible=" + (!Bukkit.getOnlineMode()));
@@ -306,14 +350,55 @@ public final class ServerMeshPaperAdapterPlugin extends JavaPlugin {
         persistentTransport.start();
     }
 
-    private void reloadLocalConfig() {
-        this.config = PaperNodeConfig.from(getConfig());
+    private void startNativeChunkTransport() {
+        if (!getConfig().getBoolean("nativeChunkTransport.enabled", false)) {
+            return;
+        }
+        if (!config.persistentTransportEnabled) {
+            throw new IllegalArgumentException("native chunk TCP requires persistentTransport.enabled=true");
+        }
+        String secret = getConfig().getString("nativeChunkTransport.sharedSecret", "");
+        if (secret == null || secret.isBlank()) {
+            if (MeshTls.manualEnvironmentPresent()) {
+                throw new IllegalArgumentException("nativeChunkTransport.sharedSecret is required "
+                        + "when using externally managed mTLS certificates");
+            }
+            // Native chunks already run inside authenticated TLS, but retain
+            // their independent challenge HMAC. Auto-mode uses this shard's
+            // existing private enrollment token, so hosts need no second
+            // manually synchronized secret across multiple containers.
+            secret = getConfig().getString("meshSecurity.enrollmentToken", "").trim();
+            com.servermesh.common.security.MeshEnrollmentProtocol.validateToken(secret);
+            getLogger().info("Native chunk HMAC using this shard's automatic enrollment key");
+        }
+        nativeChunkData = new NativeChunkDataClient(
+                config.shardId, config.gatewayTransportHost, config.gatewayTransportPort,
+                secret, MAPPER, new NativeChunkDataClient.SnapshotSupplier() {
+                    @Override
+                    public com.servermesh.common.world.ChunkSnapshot get(
+                            com.servermesh.common.world.ChunkSnapshotRequest request) throws Exception {
+                        return nodeActions.chunkSnapshot(request);
+                    }
+
+                    @Override
+                    public Object prepare(com.servermesh.common.world.ChunkSnapshotRequest request)
+                            throws Exception {
+                        return nodeActions.prepareNativeChunk(request);
+                    }
+
+                    @Override
+                    public com.servermesh.common.world.ChunkSnapshot complete(Object prepared) {
+                        return nodeActions.completeNativeChunk(
+                                (PaperChunkSnapshotService.PreparedNativeChunk) prepared);
+                    }
+                }, config.chunkPipelineTimingsEnabled, getLogger()::info);
+        nativeChunkData.start();
+        getLogger().info("Native chunk TCP enabled (separate connection to gateway "
+                + config.gatewayTransportHost + ":" + config.gatewayTransportPort + ")");
     }
 
-    private void startHttpApi() throws Exception {
-        http = new PaperMeshHttpServer(new InetSocketAddress(config.host, config.controlPort), MAPPER);
-        new PaperHttpRouteRegistrar(http, nodeActions).register();
-        http.start();
+    private void reloadLocalConfig() {
+        this.config = PaperNodeConfig.from(getConfig());
     }
 
     private void startBackendPlayerTicketCleanup() {

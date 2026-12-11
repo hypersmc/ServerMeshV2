@@ -13,3 +13,12 @@ echo "Building ServerMeshV2 ${version} (clean reactor build)"
 mvn -DskipTests clean package
 
 bash scripts/collect-jars.sh
+
+# Maven compile/tests alone cannot detect signature metadata that became
+# invalid when signed dependencies were repackaged into executable fat JARs.
+java scripts/VerifyShadedJars.java \
+  dist/servermesh-gateway.jar \
+  dist/servermesh-node-paper-adapter.jar \
+  dist/servermesh-bootstrap.jar
+
+echo "All deployable shaded JARs passed runtime signature verification."

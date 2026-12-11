@@ -50,15 +50,17 @@ import java.io.IOException;
 import java.time.Duration;
 
 /**
- * Transport-neutral gateway view of a mesh node.
- *
- * The gateway must depend on this contract, not on whether the node is backed by
- * the current demo HTTP server, a future Paper plugin adapter, or a persistent
- * Netty/WebSocket transport. Implementations may still use HTTP internally, but
- * feature code in the gateway should only call this API.
+ * Gateway-facing mesh node contract. Version 0.2.6.13 implements this with
+ * strict mTLS request/reply, native binary chunk sockets and STATUS health.
+ * No HTTP adapters or fallback paths are shipped in the runtime.
  */
 public interface MeshNodeClient extends AutoCloseable {
     int invalidateShard(String shardId);
+
+    /** Optional targeted cache invalidation for Paper-originated live changes. */
+    default void invalidateChunk(String shardId, String dimension, int chunkX, int chunkZ) {
+        // Old adapters without caching need no action.
+    }
 
     ChunkSnapshot chunkSnapshot(ShardRoute shard, int chunkX, int chunkZ) throws IOException, InterruptedException;
 
@@ -119,6 +121,16 @@ public interface MeshNodeClient extends AutoCloseable {
     PlayerRespawnResponse respawnPlayer(ShardRoute shard, PlayerRespawnRequest request) throws IOException, InterruptedException;
 
     PortalResolveResponse resolvePortal(ShardRoute shard, PortalResolveRequest request) throws IOException, InterruptedException;
+
+    default com.servermesh.common.world.WorldEnvironmentSnapshot worldEnvironment(ShardRoute shard)
+            throws IOException, InterruptedException {
+        throw new IOException("world environment operation unsupported");
+    }
+
+    default Ack applyWorldEnvironment(ShardRoute shard, com.servermesh.common.world.WorldEnvironmentSnapshot state)
+            throws IOException, InterruptedException {
+        throw new IOException("world environment operation unsupported");
+    }
 
     boolean health(ShardRoute shard, Duration timeout);
 

@@ -21,20 +21,21 @@
       "shardId": "west",
       "type": "minecraft:cow",
       "x": -2.5,
-      "y": 81.0,
+      "y": 81,
       "z": 5.5,
-      "yaw": 180.0,
-      "pitch": 0.0,
+      "yaw": 180,
+      "pitch": 0,
       "customName": "west cow (handoff demo)"
     }
   ],
   "demoEntityMotionEnabled": true,
-  "demoEntityMotionRadiusBlocks": 8.0,
+  "demoEntityMotionRadiusBlocks": 8,
   "demoEntityMotionPeriodMillis": 9000,
   "demoEntityMotionCanCrossShardBounds": true,
   "persistentTransportEnabled": true,
   "gatewayTransportHost": "127.0.0.1",
   "gatewayTransportPort": 25700,
   "persistentStatusIntervalMillis": 500,
-  "dimension": "minecraft:overworld"
+  "dimension": "minecraft:overworld",
+  "nativeChunkTransportSharedSecret": ""
 }

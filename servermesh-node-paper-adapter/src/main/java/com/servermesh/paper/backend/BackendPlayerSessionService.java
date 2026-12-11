@@ -38,6 +38,9 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.inventory.InventoryCreativeEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -74,6 +77,7 @@ public final class BackendPlayerSessionService implements Listener {
     private final Map<UUID, LoginTicket> admittedByPlayerId = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveBackendPlayer> activeByPlayerId = new ConcurrentHashMap<>();
     private final AtomicLong inventoryRevision = new AtomicLong();
+    private final java.util.Set<Player> pendingInventoryCorrections = ConcurrentHashMap.newKeySet();
     private final PaperPlayerLifecycleCodec lifecycleCodec = new PaperPlayerLifecycleCodec();
     private BukkitTask stateMirrorTask;
 
@@ -399,9 +403,16 @@ public final class BackendPlayerSessionService implements Listener {
         String normalized = suppliedName == null ? "" : suppliedName.toLowerCase(Locale.ROOT);
         LoginTicket ticket = pendingByLoginUsername.remove(normalized);
         if (ticket == null) {
-            if (suppliedName != null && normalized.startsWith(config.backendPlayerSyntheticPrefix.toLowerCase(Locale.ROOT))) {
+            boolean synthetic = !normalized.isBlank()
+                    && normalized.startsWith(config.backendPlayerSyntheticPrefix.toLowerCase(Locale.ROOT));
+            if (BackendTicketAdmission.rejectMissingTicket(config.backendPlayerSessionsEnabled, synthetic)) {
+                // Paper intentionally runs in offline mode for the gateway's private
+                // synthetic player sessions. Never allow a non-ticketed public player
+                // through that listener when backend sessions are enabled.
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
-                        Component.text("Invalid or expired ServerMesh backend login ticket"));
+                        Component.text("ServerMesh private Paper backend: valid gateway login ticket required"));
+                plugin.getLogger().warning("Rejected non-ticketed direct Paper login (shard="
+                        + config.shardId + ", synthetic=" + synthetic + ")");
             }
             return;
         }
@@ -426,11 +437,48 @@ public final class BackendPlayerSessionService implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onCreativeInventoryChanged(InventoryCreativeEvent event) {
+        if (event.getWhoClicked() instanceof Player player) scheduleInventoryCorrection(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInventoryClicked(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player) scheduleInventoryCorrection(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInventoryDragged(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player) scheduleInventoryCorrection(player);
+    }
+
+    private void scheduleInventoryCorrection(Player player) {
+        // Paper may accept a predicted click without sending a slot or cursor
+        // correction. The public client already predicted it, but Gateway's
+        // inventory shadow did not. Send the settled authoritative menu state
+        // after the event, never mutate the inventory from an event callback.
+        if (!isControllingBackendPlayer(player.getUniqueId())) return;
+        ActiveBackendPlayer active = activeByPlayerId.get(player.getUniqueId());
+        if (active == null || active.player() != player || !pendingInventoryCorrections.add(player)) return;
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            pendingInventoryCorrections.remove(player);
+            if (activeByPlayerId.get(player.getUniqueId()) == active
+                    && player.isOnline() && isControllingBackendPlayer(player.getUniqueId())) {
+                player.updateInventory();
+            }
+        });
+    }
+
     @EventHandler(priority = EventPriority.LOWEST)
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         LoginTicket ticket = admittedByPlayerId.remove(player.getUniqueId());
         if (ticket == null) {
+            // Defense in depth if another plugin changed an AsyncPreLogin result:
+            // do not let a direct offline-mode login survive PlayerJoinEvent.
+            if (BackendTicketAdmission.rejectJoinWithoutAdmission(config().backendPlayerSessionsEnabled)) {
+                player.kick(Component.text("ServerMesh private Paper backend: missing gateway admission"));
+            }
             return;
         }
         if (config().backendPlayerHideJoinQuitMessages) {
@@ -483,6 +531,7 @@ public final class BackendPlayerSessionService implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onQuit(PlayerQuitEvent event) {
+        pendingInventoryCorrections.remove(event.getPlayer());
         ActiveBackendPlayer active = activeByPlayerId.get(event.getPlayer().getUniqueId());
         if (active == null || active.player() != event.getPlayer()
                 || !activeByPlayerId.remove(event.getPlayer().getUniqueId(), active)) {
@@ -526,6 +575,7 @@ public final class BackendPlayerSessionService implements Listener {
             }
         }
         activeByPlayerId.clear();
+        pendingInventoryCorrections.clear();
         admittedByPlayerId.clear();
         pendingByLoginUsername.clear();
         ticketsBySessionId.clear();
@@ -551,6 +601,12 @@ public final class BackendPlayerSessionService implements Listener {
 
     public int controllingCount() {
         return activeCount() - standbyCount();
+    }
+
+    public boolean isControllingBackendPlayer(UUID playerId) {
+        ActiveBackendPlayer active = playerId == null ? null : activeByPlayerId.get(playerId);
+        return active != null && !active.standby().get() && active.player().isOnline()
+                && Bukkit.getPlayer(playerId) == active.player() && authority.hasAuthority(playerId);
     }
 
     public boolean isBackendPlayer(UUID playerId) {

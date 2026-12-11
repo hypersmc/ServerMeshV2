@@ -1,5 +1,7 @@
 package com.servermesh.gateway.block;
 
+import com.servermesh.nodeapi.MeshNodeClient;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.servermesh.common.blockentity.BlockEntityDelta;
@@ -20,6 +22,7 @@ import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.block.Block.Getter.Condition;
 import net.minestom.server.network.packet.server.play.BlockChangePacket;
+import net.minestom.server.network.packet.server.play.BlockEntityDataPacket;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,9 +50,11 @@ public final class PaperLiveBlockBridge {
     private final GatewayDimensionInstances instances;
     private final ObjectMapper mapper;
     private final BlockEntityStore blockEntityStore;
+    private volatile MeshNodeClient shardClient;
 
     /** Door halves must be applied together; otherwise the client can render a split open/closed door. */
     private final Map<DoorKey, DoorGroup> pendingDoorDeltas = new ConcurrentHashMap<>();
+    private final BlockVersionFence confirmedBlocks = new BlockVersionFence(65536, 15000L);
     private final Map<String, Long> suppressedDeltaLogTimes = new ConcurrentHashMap<>();
     private final ScheduledExecutorService doorCoalescer = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "servermesh-door-delta-coalescer");
@@ -79,6 +84,11 @@ public final class PaperLiveBlockBridge {
         this.instance = this.instances.defaultInstance();
         this.mapper = mapper;
         this.blockEntityStore = blockEntityStore;
+    }
+
+    /** Set after Gateway constructs the transport; keeps existing test constructors compatible. */
+    public void setShardClient(MeshNodeClient shardClient) {
+        this.shardClient = shardClient;
     }
 
     public void handlePush(String reportingShardId, String operation, JsonNode payload) {
@@ -149,6 +159,12 @@ public final class PaperLiveBlockBridge {
         }
 
         BlockDelta canonicalDelta = blockDeltaWithShard(delta, shardId);
+        MeshNodeClient client = shardClient;
+        if (client != null) {
+            client.invalidateChunk(shardId, canonicalDelta.dimension(),
+                    Math.floorDiv(canonicalDelta.blockX(), 16),
+                    Math.floorDiv(canonicalDelta.blockZ(), 16));
+        }
         if (isDoorBlock(canonicalDelta.block())) {
             queueDoorDelta(canonicalDelta);
             return;
@@ -215,13 +231,21 @@ public final class PaperLiveBlockBridge {
         }
         boolean applied = blockEntityStore.upsert(snapshot);
         if (applied && snapshot.hasSignTextData()) {
+            MeshNodeClient client = shardClient;
+            if (client != null) client.invalidateChunk(shardId, snapshot.dimension(),
+                    Math.floorDiv(snapshot.blockX(), 16), Math.floorDiv(snapshot.blockZ(), 16));
             applySignSnapshot(snapshot);
         }
     }
 
     private void applySignSnapshot(BlockEntitySnapshot snapshot) {
         instances.instance(snapshot.dimension()).scheduleNextTick(inst -> {
+            if (healthMonitor.isUnavailable(snapshot.shardId())
+                    || !snapshot.equals(blockEntityStore.get(snapshot.dimension(), snapshot.blockX(), snapshot.blockY(), snapshot.blockZ()))) return;
+            var chunk = inst.getChunk(Math.floorDiv(snapshot.blockX(), 16), Math.floorDiv(snapshot.blockZ(), 16));
+            if (chunk == null || !chunk.isLoaded()) return;
             Block current = inst.getBlock(snapshot.blockX(), snapshot.blockY(), snapshot.blockZ(), Condition.NONE);
+            if (!current.key().asString().equals(snapshot.type())) return;
             Block updated = ChunkSnapshotApplier.block(current.state(), snapshot);
             inst.setBlock(snapshot.blockX(), snapshot.blockY(), snapshot.blockZ(), updated);
             BlockDelta synthetic = new BlockDelta(
@@ -326,14 +350,99 @@ public final class PaperLiveBlockBridge {
     }
 
 
+    /**
+     * Resolve a client's predicted door toggle using the actual final Paper
+     * states. Update both halves and send the resulting block changes BEFORE
+     * acknowledging that particular client prediction sequence.
+     *
+     * Called on the async RPC completion thread. The world update and ACK
+     * execute together on the next Minestom instance tick.
+     */
+    public boolean reconcileDoorInteraction(String shardId, String dimension,
+                                            int x, int lowerY, int z,
+                                            List<BlockDelta> authoritative,
+                                            Player player, Runnable acknowledgeAfterBlocks) {
+        Optional<List<BlockDelta>> verified = DoorDeltaReconciler.validate(
+                shardId, dimension, x, lowerY, z, authoritative);
+        return verified.isPresent() && reconcileMutation(shardId, dimension, x, lowerY, z,
+                verified.get(), player, acknowledgeAfterBlocks);
+    }
+
+    /** All local predicted mutations share the same bounded authority and ACK path. */
+    public boolean reconcileMutation(String shardId, String dimension, int x, int y, int z,
+                                     List<BlockDelta> authoritative, Player player, Runnable acknowledgeAfterBlocks) {
+        Optional<List<BlockDelta>> verified = MutationDeltaReconciler.validate(shardId, dimension, x, y, z, authoritative);
+        if (verified.isEmpty()) return false;
+        List<AppliedBlock> states = new ArrayList<>();
+        for (BlockDelta delta : verified.get()) {
+            Optional<ShardRoute> owner = directory.ownerForBlockIfInBounds(dimension, delta.blockX(), delta.blockZ());
+            if (owner.isEmpty() || !shardId.equals(owner.get().shardId())) return false;
+            Block block = ChunkSnapshotApplier.block(delta.block());
+            int propertyStart = delta.block().indexOf('[');
+            String key = propertyStart < 0 ? delta.block() : delta.block().substring(0, propertyStart);
+            if (!block.key().asString().equals(key)) return false;
+            // Do not ACK a material-only fallback when the reply contains
+            // explicit facing/hinge/half/etc. properties that failed to decode.
+            if (propertyStart >= 0) {
+                if (!delta.block().endsWith("]")) return false;
+                for (String property : delta.block().substring(propertyStart + 1, delta.block().length() - 1).split(",")) {
+                    String[] pair = property.split("=", 2);
+                    if (pair.length != 2 || !pair[1].equals(block.getProperty(pair[0]))) return false;
+                }
+            }
+            states.add(new AppliedBlock(delta, block));
+        }
+        MeshNodeClient client = shardClient;
+        if (client != null) {
+            for (AppliedBlock state : states) {
+                BlockDelta delta = state.delta();
+                client.invalidateChunk(shardId, dimension, Math.floorDiv(delta.blockX(), 16),
+                        Math.floorDiv(delta.blockZ(), 16));
+            }
+        }
+        instances.instance(dimension).scheduleNextTick(inst -> {
+            try {
+                List<AppliedBlock> accepted = new ArrayList<>();
+                if (!healthMonitor.isUnavailable(shardId)) {
+                    for (AppliedBlock state : states) {
+                        BlockDelta delta = state.delta();
+                        if (!confirmedBlocks.accept(delta)) continue;
+                        Block block = withCachedSign(delta, state.block());
+                        ((InstanceContainer) inst).setBlock(delta.blockX(), delta.y(), delta.blockZ(), block, false);
+                        accepted.add(new AppliedBlock(delta, block));
+                    }
+                    for (AppliedBlock state : accepted) sendDirectBlockUpdate(state.delta(), state.block());
+                }
+            } finally {
+                // A newer live push may already have won. Resend the actual
+                // current state to the initiator even when the response was stale.
+                if (player != null && player.isOnline()) {
+                    try {
+                        if (instances.instance(dimension).getPlayers().contains(player)) {
+                            for (AppliedBlock state : states) {
+                                BlockDelta delta = state.delta();
+                                Block current = inst.getBlock(delta.blockX(), delta.y(), delta.blockZ(), Condition.NONE);
+                                player.sendPacket(new BlockChangePacket(new BlockVec(delta.blockX(), delta.y(), delta.blockZ()), current));
+                            }
+                        }
+                    } finally {
+                        if (acknowledgeAfterBlocks != null) acknowledgeAfterBlocks.run();
+                    }
+                }
+            }
+        });
+        return true;
+    }
+
     private void queueDoorDelta(BlockDelta delta) {
+        if (confirmedBlocks.isStale(delta)) return;
         DoorKey key = DoorKey.from(delta);
         DoorGroup group = pendingDoorDeltas.computeIfAbsent(key, ignored -> new DoorGroup());
         synchronized (group) {
             if (isUpperDoorHalf(delta.block())) {
-                group.upper = delta;
+                if (group.upper == null || BlockVersionFence.newer(delta, group.upper)) group.upper = delta;
             } else {
-                group.lower = delta;
+                if (group.lower == null || BlockVersionFence.newer(delta, group.lower)) group.lower = delta;
             }
             if (!group.scheduled) {
                 group.scheduled = true;
@@ -368,20 +477,36 @@ public final class PaperLiveBlockBridge {
             return;
         }
         instances.instance(appliedBlocks.getFirst().delta().dimension()).scheduleNextTick(inst -> {
-            for (AppliedBlock applied : appliedBlocks) {
+            List<AppliedBlock> safeBlocks = appliedBlocks.stream()
+                    .filter(applied -> !healthMonitor.isUnavailable(applied.delta().shardId()))
+                    .filter(applied -> confirmedBlocks.accept(applied.delta())).toList();
+            List<AppliedBlock> resolved = new ArrayList<>(safeBlocks.size());
+            for (AppliedBlock applied : safeBlocks) {
                 BlockDelta delta = applied.delta();
-                inst.setBlock(delta.blockX(), delta.y(), delta.blockZ(), applied.block());
+                Block block = withCachedSign(delta, applied.block());
+                ((InstanceContainer) inst).setBlock(delta.blockX(), delta.y(), delta.blockZ(), block, false);
+                resolved.add(new AppliedBlock(delta, block));
             }
-            for (AppliedBlock applied : appliedBlocks) {
+            for (AppliedBlock applied : resolved) {
                 sendDirectBlockUpdate(applied.delta(), applied.block());
             }
         });
+    }
+
+    private Block withCachedSign(BlockDelta delta, Block block) {
+        if (!block.key().asString().endsWith("_sign")) return block;
+        BlockEntitySnapshot snapshot = blockEntityStore.get(delta.dimension(), delta.blockX(), delta.y(), delta.blockZ());
+        if (snapshot == null || !delta.shardId().equals(snapshot.shardId())) return block;
+        return ChunkSnapshotApplier.block(block.state(), snapshot);
     }
 
     private void sendDirectBlockUpdate(BlockDelta delta, Block block) {
         int chunkX = Math.floorDiv(delta.blockX(), 16);
         int chunkZ = Math.floorDiv(delta.blockZ(), 16);
         BlockChangePacket packet = new BlockChangePacket(new BlockVec(delta.blockX(), delta.y(), delta.blockZ()), block);
+        BlockEntityDataPacket signPacket = block.key().asString().endsWith("_sign") && block.nbt() != null
+                ? new BlockEntityDataPacket(new BlockVec(delta.blockX(), delta.y(), delta.blockZ()),
+                        block.registry().blockEntityId(), block.nbt()) : null;
         int radiusChunks = Math.max(1, config.streamRadiusChunks + 1);
         int sent = 0;
         for (Player player : instances.instance(delta.dimension()).getPlayers()) {
@@ -391,6 +516,7 @@ public final class PaperLiveBlockBridge {
                 continue;
             }
             player.sendPacket(packet);
+            if (signPacket != null) player.sendPacket(signPacket);
             sent++;
         }
         if (config.paperLiveBlockBridgeDebug) {

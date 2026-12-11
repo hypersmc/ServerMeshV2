@@ -12,7 +12,6 @@ import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
 import com.servermesh.gateway.routing.RegionDirectory;
 import com.servermesh.nodeapi.MeshNodeClient;
 
-import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.generator.GenerationUnit;
 import net.minestom.server.instance.generator.Generator;
 
@@ -24,6 +23,7 @@ public final class MeshChunkGenerator implements Generator {
     private final ShardHealthMonitor healthMonitor;
     private final BlockEntityStore blockEntityStore;
     private final String dimension;
+    private final ChunkStreamDiagnostics diagnostics;
     private final Map<String, Long> throttledFailureLogs = new ConcurrentHashMap<>();
 
     public MeshChunkGenerator(RegionDirectory directory,
@@ -38,6 +38,16 @@ public final class MeshChunkGenerator implements Generator {
                        ShardHealthMonitor healthMonitor,
                        BlockEntityStore blockEntityStore,
                        String dimension) {
+        this(directory, shardClient, healthMonitor, blockEntityStore, dimension, null);
+    }
+
+    public MeshChunkGenerator(RegionDirectory directory,
+                       MeshNodeClient shardClient,
+                       ShardHealthMonitor healthMonitor,
+                       BlockEntityStore blockEntityStore,
+                       String dimension,
+                       ChunkStreamDiagnostics diagnostics) {
+        this.diagnostics = diagnostics;
         this.directory = directory;
         this.shardClient = shardClient;
         this.healthMonitor = healthMonitor;
@@ -65,12 +75,33 @@ public final class MeshChunkGenerator implements Generator {
             return;
         }
 
+        if (diagnostics != null) diagnostics.requested(dimension, owner.shardId(), chunkX, chunkZ);
         try {
-            ChunkSnapshot snapshot = shardClient.chunkSnapshot(owner, chunkX, chunkZ);
+            boolean timing = diagnostics != null && diagnostics.enabled();
+            long startedAt = timing ? System.nanoTime() : 0L;
+            ChunkFetchRetry.Result<ChunkSnapshot> result = ChunkFetchRetry.fetch(
+                    () -> shardClient.chunkSnapshot(owner, chunkX, chunkZ),
+                    () -> healthMonitor.isOnline(owner.shardId()));
+            ChunkSnapshot snapshot = result.value();
+            if (result.attempts() > 1) {
+                System.out.printf("[gateway] chunk fetch recovered after retry shard=%s"
+                                + " dimension=%s chunk=%d,%d attempts=%d%n",
+                        owner.shardId(), dimension, chunkX, chunkZ, result.attempts());
+            }
+            long fetchedAt = timing ? System.nanoTime() : 0L;
             blockEntityStore.applySnapshot(snapshot);
+            long entitiesAt = timing ? System.nanoTime() : 0L;
             ChunkSnapshotApplier.applyToGeneration(unit, snapshot);
+            if (timing) {
+                long doneAt = System.nanoTime();
+                diagnostics.generationTiming(owner.shardId(), fetchedAt - startedAt,
+                        entitiesAt - fetchedAt, doneAt - entitiesAt, doneAt - startedAt);
+            }
+            if (diagnostics != null) diagnostics.completed(owner.shardId());
         } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             String message = String.valueOf(e.getMessage());
+            if (diagnostics != null) diagnostics.failed(owner.shardId(), message);
             if (isOutsideShardBounds(message)) {
                 if (shouldLogFailure("outside-bounds:" + dimension + ":" + owner.shardId(), 5000L)) {
                     System.err.printf("[gateway] chunk stream rejected by %s for %s at %d,%d: %s. Check Paper adapter bounds/dimension against gateway route; suppressing repeats for 5s.%n",
@@ -78,22 +109,39 @@ public final class MeshChunkGenerator implements Generator {
                 }
                 return;
             }
-            System.err.printf("[gateway] failed to stream chunk %d,%d from %s: %s%n",
-                    chunkX, chunkZ, owner.shardId(), message);
-            unit.modifier().fillHeight(0, 78, Block.STONE);
-            unit.modifier().fillHeight(78, 80, Block.DIRT);
-            unit.modifier().fillHeight(80, 81, Block.RED_CONCRETE);
+            if (message.contains("native chunk pending request limit reached")) {
+                // This is a per-shard queue saturation condition, not hundreds
+                // of unrelated exceptions. Report a representative sample
+                // every five seconds and preserve current fallback behavior.
+                if (shouldLogFailure("native-capacity:" + dimension + ":" + owner.shardId(), 5000L)) {
+                    System.err.printf("[gateway] native chunk capacity saturated shard=%s dimension=%s sample=%d,%d"
+                                    + " (other failures suppressed for 5s; see chunkdiag summary if enabled)%n",
+                            owner.shardId(), dimension, chunkX, chunkZ);
+                }
+            } else {
+                System.err.printf("[gateway] failed to stream chunk %d,%d from %s: %s%n",
+                        chunkX, chunkZ, owner.shardId(), message);
+            }
+            // Minestom swallows generator exceptions and caches the result.
+            // Never replace unavailable authoritative data with fabricated
+            // stone/dirt/red-concrete terrain. Leave the chunk empty while
+            // a bounded, deduplicated retry repairs it from Paper, including
+            // a full chunk resend to nearby players.
+            healthMonitor.scheduleTransientChunkRepair(owner, chunkX, chunkZ, message);
         }
     }
 
     private boolean shouldLogFailure(String key, long intervalMillis) {
         long now = System.currentTimeMillis();
-        Long previous = throttledFailureLogs.get(key);
-        if (previous != null && now - previous < intervalMillis) {
-            return false;
-        }
-        throttledFailureLogs.put(key, now);
-        return true;
+        java.util.concurrent.atomic.AtomicBoolean allowed = new java.util.concurrent.atomic.AtomicBoolean();
+        throttledFailureLogs.compute(key, (ignored, last) -> {
+            if (last == null || now - last >= intervalMillis) {
+                allowed.set(true);
+                return now;
+            }
+            return last;
+        });
+        return allowed.get();
     }
 
     private static boolean isOutsideShardBounds(String message) {

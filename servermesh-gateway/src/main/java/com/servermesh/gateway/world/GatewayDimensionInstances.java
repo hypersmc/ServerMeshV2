@@ -3,6 +3,7 @@ package com.servermesh.gateway.world;
 import com.servermesh.common.world.MeshDimension;
 import com.servermesh.gateway.block.BlockEntityStore;
 import com.servermesh.gateway.chunk.MeshChunkGenerator;
+import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.config.GatewayConfig;
 import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
 import com.servermesh.gateway.player.PlayerDimensionManager;
@@ -82,8 +83,17 @@ public final class GatewayDimensionInstances {
                                   MeshNodeClient shardClient,
                                   ShardHealthMonitor healthMonitor,
                                   BlockEntityStore blockEntityStore) {
+        installGenerators(directory, shardClient, healthMonitor, blockEntityStore, null);
+    }
+
+    public void installGenerators(RegionDirectory directory,
+                                  MeshNodeClient shardClient,
+                                  ShardHealthMonitor healthMonitor,
+                                  BlockEntityStore blockEntityStore,
+                                  ChunkStreamDiagnostics diagnostics) {
         for (Map.Entry<String, InstanceContainer> entry : instances.entrySet()) {
-            entry.getValue().setGenerator(new MeshChunkGenerator(directory, shardClient, healthMonitor, blockEntityStore, entry.getKey()));
+            entry.getValue().setGenerator(new MeshChunkGenerator(directory, shardClient,
+                    healthMonitor, blockEntityStore, entry.getKey(), diagnostics));
         }
     }
 
@@ -163,6 +173,11 @@ public final class GatewayDimensionInstances {
         // handled narrowly around refresh/handoff ordering, not by disabling lighting.
         instance.setChunkSupplier(LightingChunk::new);
         instance.enableAutoChunkLoad(true);
+        // Paper supplies periodic time updates per controlling session. Do not
+        // broadcast a competing Minestom time packet to every mesh player.
+        if (!config.worldEnvironmentSyncEnabled && config.backendPlayerSessionsEnabled && config.backendPlayerEnvironmentRelayEnabled) {
+            instance.setTimeSynchronizationTicks(0);
+        }
         System.out.println("[gateway] created client mesh instance for dimension " + dimension
                 + " using Minestom dimension type " + dimensionTypeName(dimensionType));
         return instance;

@@ -26,6 +26,9 @@ public final class NodeConfig {
     /** How often this node pushes STATUS snapshots to the gateway. */
     public long persistentStatusIntervalMillis = 500L;
 
+    /** Required shared native TCP HMAC secret, independent of the shard's mTLS identity. */
+    public String nativeChunkTransportSharedSecret = "";
+
     /** Visual-only block layers used by the prototype chunk data provider. */
     public String baseBlock = "minecraft:stone";
     public String subsurfaceBlock = "minecraft:dirt";

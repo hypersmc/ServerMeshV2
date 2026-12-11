@@ -9,7 +9,13 @@ import com.servermesh.gateway.backend.BackendPlayerSessionManager;
 import com.servermesh.gateway.block.BlockEntityStore;
 import com.servermesh.gateway.block.PaperLiveBlockBridge;
 import com.servermesh.gateway.chunk.InterestWindowStreamer;
+import com.servermesh.gateway.chunk.ChunkStreamDiagnostics;
 import com.servermesh.gateway.config.GatewayConfig;
+import com.servermesh.gateway.config.GatewayConfigMigration;
+import com.servermesh.gateway.config.GatewayConfigLayout;
+import com.servermesh.gateway.security.GatewayMeshSecurity;
+import com.servermesh.common.security.MeshTls;
+import com.servermesh.gateway.security.GatewayPlayerAuthentication;
 import com.servermesh.gateway.entity.EntityStreamManager;
 import com.servermesh.gateway.entity.PortalEntityProjectionManager;
 import com.servermesh.gateway.interaction.BlockInteractionRouter;
@@ -18,16 +24,19 @@ import com.servermesh.gateway.interaction.PlayerCommandRouter;
 import com.servermesh.gateway.interaction.PlayerFoodRouter;
 import com.servermesh.gateway.lifecycle.OfflineGuardrails;
 import com.servermesh.gateway.lifecycle.ShardHealthMonitor;
-import com.servermesh.gateway.node.NodeClientFactory;
+import com.servermesh.gateway.lifecycle.WorldProfileGuard;
+import com.servermesh.gateway.provision.GatewayBootstrapProfiles;
 import com.servermesh.gateway.node.PersistentNodeRegistry;
-import com.servermesh.gateway.node.PersistentRequestReplyMeshNodeClient;
 import com.servermesh.gateway.node.PersistentTransportServer;
+import com.servermesh.gateway.node.NativeChunkDataServer;
+import com.servermesh.gateway.node.TcpOnlyMeshNodeClient;
 import com.servermesh.gateway.player.GatewayPlayerSnapshots;
 import com.servermesh.gateway.player.PlayerDimensionManager;
 import com.servermesh.gateway.player.PlayerFallDamageRouter;
 import com.servermesh.gateway.player.PlayerPersistenceStore;
 import com.servermesh.gateway.player.PlayerRespawnResolver;
 import com.servermesh.gateway.player.PlayerSafeJoinManager;
+import com.servermesh.gateway.player.PlayerMeshStatus;
 import com.servermesh.gateway.player.PlayerStateSyncManager;
 import com.servermesh.gateway.player.PlayerVisibilityManager;
 import com.servermesh.gateway.portal.PortalPreviewManager;
@@ -35,6 +44,7 @@ import com.servermesh.gateway.portal.PortalTransferManager;
 import com.servermesh.gateway.routing.RegionDirectory;
 import com.servermesh.gateway.test.CoreGameplayTestManager;
 import com.servermesh.gateway.test.ServerMeshGatewayCommand;
+import com.servermesh.gateway.test.ShardBorderDebug;
 import com.servermesh.gateway.world.GatewayDimensionInstances;
 import com.servermesh.nodeapi.MeshNodeClient;
 
@@ -74,27 +84,95 @@ public final class MeshGatewayServer {
         // stopping Minestom, then close backend sessions and private listeners.
         System.setProperty("minestom.shutdown-on-signal", "false");
         GatewayConfig config = loadConfig();
+        if (config.shards.isEmpty()) {
+            System.out.println("[gateway] no shards configured. Edit gateway.json and restart. "
+                    + "Automatic mTLS CA and enrollment credentials will be created on the next start.");
+            return;
+        }
+        // Validate public authentication policy before binding any mesh listeners.
+        String playerAuthMode = GatewayPlayerAuthentication.validate(config);
         PlayerPersistenceStore playerPersistenceStore = new PlayerPersistenceStore(config);
         PlayerDimensionManager playerDimensionManager = new PlayerDimensionManager(config);
         RegionDirectory directory = new RegionDirectory(config.shards);
 
+        if (!"tcp-only".equalsIgnoreCase(config.nodeTransport)
+                || !config.chunkSnapshotBinaryTransportEnabled
+                || !config.persistentTransportEnabled
+                || !config.persistentTransportRequestReplyEnabled) {
+            throw new IllegalArgumentException("0.2.6.13 requires nodeTransport=tcp-only, "
+                    + "chunkSnapshotBinaryTransportEnabled=true, persistentTransportEnabled=true "
+                    + "and persistentTransportRequestReplyEnabled=true. HTTP is not supported.");
+        }
+        // In ordinary hosted containers, create the private CA + tokens under
+        // the Gateway's own persistent working directory. Advanced installations
+        // may still supply SERVERMESH_TLS_* environment variables explicitly.
+        GatewayMeshSecurity autoSecurity = null;
+        if (config.autoMeshCertificates && !MeshTls.manualEnvironmentPresent()) {
+            Path configDirectory = Path.of(System.getProperty("config", "gateway.json"))
+                    .toAbsolutePath().normalize().getParent();
+            autoSecurity = new GatewayMeshSecurity(configDirectory, config.shards);
+            MeshTls.installAuto(autoSecurity.context(), true);
+        } else {
+            MeshTls.context();
+        }
+        if (config.worldProfile != null && config.worldProfile.enabled && !config.persistentTransportEnabled) {
+            throw new IllegalArgumentException("worldProfile enforcement requires persistentTransportEnabled=true");
+        }
+        GatewayBootstrapProfiles bootstrapProfiles = null;
+        if (config.worldProfile != null && config.worldProfile.bootstrap != null
+                && config.worldProfile.bootstrap.enabled) {
+            // Validate all shard-scoped keys and profiles before binding the
+            // network listener. Profile admission can stay disabled while new
+            // shards are staged from the same central profile.
+            bootstrapProfiles = new GatewayBootstrapProfiles(config, MAPPER,
+                    autoSecurity == null ? shard -> null : autoSecurity::tokenFor);
+            System.out.printf("[gateway] bootstrap world profile service configured for %d shards on private mesh transport%n",
+                    bootstrapProfiles.allowedShards());
+        }
         PersistentNodeRegistry persistentRegistry = new PersistentNodeRegistry();
+        // Validate the complete profile before binding any listeners or admitting shards.
+        new WorldProfileGuard(config.worldProfile, persistentRegistry,
+                MinecraftServer.VERSION_NAME, directory.shards(),
+                config.persistentTransportHeartbeatTimeoutMillis);
+        if (config.worldProfile.enabled) {
+            System.out.printf("[gateway] worldProfile enforcement enabled id=%s revision=%s Minecraft=%s dimensions=%d%n",
+                    config.worldProfile.profileId, config.worldProfile.revision,
+                    config.worldProfile.minecraftVersion, config.worldProfile.dimensions.size());
+        }
         PersistentTransportServer persistentTransport = null;
+        NativeChunkDataServer nativeChunkData = null;
         if (config.persistentTransportEnabled) {
             persistentTransport = new PersistentTransportServer(MAPPER, persistentRegistry, config.persistentTransportHost, config.persistentTransportPort);
+            if (autoSecurity != null) persistentTransport.setAutoSecurity(autoSecurity);
+            if (bootstrapProfiles != null) persistentTransport.setBootstrapProfiles(bootstrapProfiles);
+            if (config.chunkSnapshotBinaryTransportEnabled) {
+                nativeChunkData = new NativeChunkDataServer(
+                        config.nativeChunkTransportSharedSecret,
+                        java.util.Set.copyOf(config.shards.stream().map(route -> route.shardId()).toList()),
+                        MAPPER, config.chunkStreamDiagnosticsEnabled, autoSecurity);
+                if (autoSecurity != null
+                        && (config.nativeChunkTransportSharedSecret == null
+                            || config.nativeChunkTransportSharedSecret.isBlank())) {
+                    System.out.println("[gateway] native chunk HMAC using individual auto-enrollment keys per shard");
+                }
+                persistentTransport.setNativeChunkDataServer(nativeChunkData);
+            }
             persistentTransport.start();
         }
 
-        MeshNodeClient baseShardClient = NodeClientFactory.create(config, MAPPER);
-        MeshNodeClient shardClient = baseShardClient;
-        if (config.persistentTransportEnabled && config.persistentTransportRequestReplyEnabled && persistentTransport != null) {
-            shardClient = new PersistentRequestReplyMeshNodeClient(MAPPER, baseShardClient, persistentTransport, config);
-            System.out.println("[gateway] persistent request/reply enabled for small node operations; HTTP remains fallback/debug");
-        }
+        MeshNodeClient shardClient = new TcpOnlyMeshNodeClient(
+                persistentTransport, nativeChunkData, persistentRegistry, config);
+        System.out.printf("[gateway] STRICT mTLS-only mesh transport on %s:%d; "
+                        + "native chunk TCP + JSONL request/reply; HTTP fallback REMOVED%n",
+                config.persistentTransportHost, config.persistentTransportPort);
 
         String buildVersion = ServerMeshBuild.version();
         System.out.println("[gateway] ServerMeshV2 build version=" + buildVersion);
         MinecraftServer server = MinecraftServer.init();
+        ChunkStreamDiagnostics chunkDiagnostics = new ChunkStreamDiagnostics(config);
+        // Minestom verifies the Mojang session during LOGIN, before any
+        // AsyncPlayerConfigurationEvent, PlayerSpawnEvent, or persisted state access.
+        GatewayPlayerAuthentication.enable(playerAuthMode);
         MinecraftServer.setBrandName("ServerMesh Gateway " + buildVersion);
 
         InstanceManager instanceManager = MinecraftServer.getInstanceManager();
@@ -103,13 +181,17 @@ public final class MeshGatewayServer {
 
         BlockEntityStore blockEntityStore = new BlockEntityStore();
         ShardHealthMonitor healthMonitor = new ShardHealthMonitor(config, directory, shardClient, persistentRegistry, meshInstances, playerDimensionManager, blockEntityStore);
-        meshInstances.installGenerators(directory, shardClient, healthMonitor, blockEntityStore);
+        meshInstances.installGenerators(directory, shardClient, healthMonitor, blockEntityStore, chunkDiagnostics);
 
-        InterestWindowStreamer streamer = new InterestWindowStreamer(config, directory, shardClient, healthMonitor, meshInstances);
+        InterestWindowStreamer streamer = new InterestWindowStreamer(config, directory, shardClient, healthMonitor, meshInstances, chunkDiagnostics);
         AuthorityRouter authorityRouter = new AuthorityRouter(config, directory, shardClient, healthMonitor, playerDimensionManager);
         BackendPlayerSessionManager backendPlayerSessions = new BackendPlayerSessionManager(
                 config, directory, shardClient, healthMonitor, authorityRouter, playerDimensionManager);
+        backendPlayerSessions.setChunkStreamDiagnostics(chunkDiagnostics);
         BlockInteractionRouter blockInteractionRouter = new BlockInteractionRouter(config, directory, shardClient, healthMonitor, meshInstances, blockEntityStore, playerDimensionManager);
+        blockInteractionRouter.setPaperInventoryShardResolver(backendPlayerSessions::paperInventoryAuthorityShard);
+        blockInteractionRouter.setNativeContainerOpener(backendPlayerSessions::openNativeContainer);
+        blockInteractionRouter.setNativeBlockUseSender(backendPlayerSessions::sendNativeBlockUse);
         EntityStreamManager entityStreamManager = new EntityStreamManager(
                 config, directory, shardClient, healthMonitor, meshInstances, playerDimensionManager,
                 backendPlayerSessions::hasPaperInventoryAuthority);
@@ -128,6 +210,8 @@ public final class MeshGatewayServer {
         PlayerSafeJoinManager safeJoinManager = new PlayerSafeJoinManager(
                 config, directory, healthMonitor, shardClient, meshInstances, streamer, authorityRouter,
                 playerDimensionManager, playerPersistenceStore, portalEntityProjectionManager, playerVisibilityManager);
+        PlayerMeshStatus meshStatus = new PlayerMeshStatus(config, safeJoinManager, authorityRouter,
+                backendPlayerSessions, healthMonitor, playerStateSyncManager);
         authorityRouter.setExternallyHeldPlayerPredicate(safeJoinManager::isWaiting);
         healthMonitor.setProtectedChunkPredicate(safeJoinManager::isProtectedChunk);
         CoreGameplayTestManager coreTestManager = new CoreGameplayTestManager(
@@ -141,6 +225,8 @@ public final class MeshGatewayServer {
         blockInteractionRouter.setPlayerRespawnResolver(playerRespawnResolver);
         OfflineGuardrails offlineGuardrails = new OfflineGuardrails(authorityRouter, entityStreamManager, playerVisibilityManager);
         PaperLiveBlockBridge paperLiveBlockBridge = new PaperLiveBlockBridge(config, directory, healthMonitor, meshInstances, MAPPER, blockEntityStore);
+        paperLiveBlockBridge.setShardClient(shardClient);
+        blockInteractionRouter.setDoorInteractionBridge(paperLiveBlockBridge);
         if (persistentTransport != null) {
             persistentTransport.setPushHandler((shardId, operation, payload) -> {
                 paperLiveBlockBridge.handlePush(shardId, operation, payload);
@@ -153,14 +239,19 @@ public final class MeshGatewayServer {
         healthMonitor.addListener(safeJoinManager);
         healthMonitor.addListener(backendPlayerSessions);
         healthMonitor.start();
+        var worldEnvironment = new com.servermesh.gateway.world.MeshWorldEnvironment(config, directory, shardClient, healthMonitor, meshInstances);
+        worldEnvironment.start();
         entityStreamManager.start();
         playerVisibilityManager.start();
         playerStateSyncManager.start();
         portalPreviewManager.start();
         portalEntityProjectionManager.start();
         safeJoinManager.start();
+        meshStatus.start();
+        ShardBorderDebug borderDebug = new ShardBorderDebug(config, directory, playerDimensionManager, authorityRouter);
+        borderDebug.start();
         MinecraftServer.getCommandManager().register(new ServerMeshGatewayCommand(
-                coreTestManager, authorityRouter, playerDimensionManager, safeJoinManager, healthMonitor));
+                coreTestManager, authorityRouter, playerDimensionManager, safeJoinManager, healthMonitor, borderDebug));
 
         var events = MinecraftServer.getGlobalEventHandler();
         registerOptionalSpecialMenuPacketBridges();
@@ -170,6 +261,7 @@ public final class MeshGatewayServer {
             String dimension = initialPlayerDimension(config, playerPersistenceStore, player, playerDimensionManager);
             playerDimensionManager.setDimension(player, dimension);
             Pos spawn = spawnForPlayer(config, playerPersistenceStore, player);
+            chunkDiagnostics.observe(player, dimension, spawn, "configuration-target");
             boolean holdBeforeSpawn = safeJoinManager.shouldSpawnInHold(player, dimension, spawn);
             event.setSpawningInstance(holdBeforeSpawn
                     ? meshInstances.holdInstance(dimension)
@@ -184,10 +276,12 @@ public final class MeshGatewayServer {
         events.addListener(PlayerSpawnEvent.class, event -> {
             if (!event.isFirstSpawn()) return;
             Player player = event.getPlayer();
+            meshStatus.track(player);
             safeJoinManager.firstSpawnObserved(player);
             String dimension = initialPlayerDimension(config, playerPersistenceStore, player, playerDimensionManager);
             playerDimensionManager.setDimension(player, dimension);
             Pos spawn = spawnForPlayer(config, playerPersistenceStore, player);
+            chunkDiagnostics.observe(player, dimension, spawn, "first-spawn-selected");
             logInitialLocationSelection(config, playerPersistenceStore, player, dimension, spawn);
             InitialPlayerMode mode = initialPlayerMode(config, playerPersistenceStore, player);
             GatewayPlayerSnapshots.applyGameMode(player, mode.gameMode(), mode.allowFlying(), mode.flying());
@@ -219,7 +313,7 @@ public final class MeshGatewayServer {
             }
             if (authorityRouter.shouldFreezeMovement(player, next)) {
                 event.setCancelled(true);
-                player.sendActionBar(Component.text(authorityRouter.frozenReason(player)));
+                if (!config.playerStatusTitlesEnabled) player.sendActionBar(Component.text(authorityRouter.frozenReason(player)));
                 return;
             }
             if (portalTransferManager.handleMove(player, next)) {
@@ -235,11 +329,12 @@ public final class MeshGatewayServer {
             ShardRoute owner = directory.ownerForBlock(dimension, next.x(), next.z());
             if (config.blockMovementIntoOfflineShards && healthMonitor.isUnavailable(owner.shardId())) {
                 event.setCancelled(true);
-                player.sendActionBar(Component.text("Mesh shard unavailable: " + owner.shardId() + " (" + healthMonitor.stateName(owner.shardId()) + ") | movement blocked"));
+                if (config.playerStatusTitlesEnabled) meshStatus.blocked(player, owner.shardId(), healthMonitor.stateName(owner.shardId()));
+                else player.sendActionBar(Component.text("Mesh shard unavailable: " + owner.shardId() + " (" + healthMonitor.stateName(owner.shardId()) + ") | movement blocked"));
                 return;
             }
             portalEntityProjectionManager.recordLivePlayerPose(player, next);
-            streamer.update(player.getUuid(), playerDimensionManager.dimension(player), next);
+            streamer.update(player.getUuid(), playerDimensionManager.dimension(player), next, "accepted-movement");
             authorityRouter.playerMoved(player, next, event.isOnGround());
             backendPlayerSessions.playerMoved(player, next, event.isOnGround());
             portalPreviewManager.update(player, next);
@@ -341,6 +436,8 @@ public final class MeshGatewayServer {
                         authorityRouter.authorityShardId(event.getPlayer().getUuid()),
                         playerDimensionManager.dimension(event.getPlayer()), "disconnect-accepted");
             }
+            meshStatus.untrack(event.getPlayer());
+            borderDebug.untrack(event.getPlayer());
             coreTestManager.onDisconnect(event.getPlayer());
             blockInteractionRouter.playerLeft(event.getPlayer());
             backendPlayerSessions.playerLeft(event.getPlayer());
@@ -353,6 +450,7 @@ public final class MeshGatewayServer {
             portalEntityProjectionManager.playerLeft(event.getPlayer());
             portalPreviewManager.clear(event.getPlayer());
             safeJoinManager.playerLeft(event.getPlayer());
+            chunkDiagnostics.playerLeft(event.getPlayer().getUuid());
             playerDimensionManager.remove(event.getPlayer());
         });
 
@@ -378,8 +476,12 @@ public final class MeshGatewayServer {
 
             // Kick clients and stop the Minestom tick/network process before closing
             // the ServerMesh services that disconnect handlers still depend on.
+            shutdownStep("mesh status titles", meshStatus::close);
+            shutdownStep("shard border debug", borderDebug::close);
+            shutdownStep("world environment", worldEnvironment::close);
             shutdownStep("Minestom", MinecraftServer::stopCleanly);
             shutdownStep("chunk streamer", streamer::close);
+            shutdownStep("chunk diagnostics", chunkDiagnostics::close);
             shutdownStep("shard health", healthMonitor::close);
             shutdownStep("block interactions", blockInteractionRouter::close);
             shutdownStep("entity streaming", entityStreamManager::close);
@@ -440,7 +542,7 @@ public final class MeshGatewayServer {
                                             PlayerVisibilityManager playerVisibilityManager,
                                             PlayerPersistenceStore playerPersistenceStore,
                                             PlayerDimensionManager playerDimensionManager) {
-        streamer.update(player.getUuid(), dimension, spawn);
+        streamer.update(player.getUuid(), dimension, spawn, "initial-spawn");
         InstanceContainer spawnInstance = meshInstances.instance(dimension);
         spawnInstance.loadChunk(spawn.chunkX(), spawn.chunkZ()).join();
         if (player.getInstance() != spawnInstance) {
@@ -461,25 +563,30 @@ public final class MeshGatewayServer {
     }
 
     private static void registerOptionalSpecialMenuPacketBridges() {
+        registerOptionalSpecialMenuPacketBridges(MinecraftServer.getPacketListenerManager());
+    }
+
+    static void registerOptionalSpecialMenuPacketBridges(PacketListenerManager manager) {
         // Minestom only emits PlayerPacketEvent for packets that have a registered listener.
         // Some special menu packets (notably enchant/stonecutter button clicks and beacon
         // effect selection in certain snapshots) have no default listener, which means the
         // ServerMesh packet observer never sees the user's menu action. Install no-op play
         // listeners only when Minestom has none, so we do not replace real built-in behavior.
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientClickWindowButtonPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientEntityActionPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientPlayerCommandPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientAnimationPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientSwingArmPacket");
-        registerOptionalNoopPlayListener("net.minestom.server.network.packet.client.play.ClientInteractEntityPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientClickWindowButtonPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientWindowSlotStatePacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientRecipeBookSeenRecipePacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientSetBeaconEffectPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientEntityActionPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientPlayerCommandPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientAnimationPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientSwingArmPacket");
+        registerOptionalNoopPlayListener(manager, "net.minestom.server.network.packet.client.play.ClientInteractEntityPacket");
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void registerOptionalNoopPlayListener(String packetClassName) {
+    private static void registerOptionalNoopPlayListener(PacketListenerManager manager, String packetClassName) {
         try {
             Class packetClass = Class.forName(packetClassName);
-            PacketListenerManager manager = MinecraftServer.getPacketListenerManager();
             if (hasPlayListener(manager, packetClass)) {
                 return;
             }
@@ -624,10 +731,36 @@ public final class MeshGatewayServer {
         Path path = Path.of(configPath);
         if (!Files.exists(path)) {
             GatewayConfig defaults = new GatewayConfig();
-            MAPPER.writerWithDefaultPrettyPrinter().writeValue(path.toFile(), defaults);
-            System.out.println("[gateway] wrote default config to " + path.toAbsolutePath());
+            MAPPER.writerWithDefaultPrettyPrinter().writeValue(
+                    path.toFile(), GatewayConfigLayout.starter(MAPPER, defaults));
+            System.out.println("[gateway] wrote grouped v2 default config to " + path.toAbsolutePath());
             return defaults;
         }
-        return MAPPER.readValue(path.toFile(), GatewayConfig.class);
+        try {
+            GatewayConfigMigration.Audit audit = GatewayConfigMigration.audit(MAPPER, path);
+            if (!audit.missing().isEmpty()) {
+                System.out.printf("[gateway] config audit: %d absent settings inherit current Java defaults: %s%n",
+                        audit.missing().size(), GatewayConfigMigration.compactKeys(audit.missing()));
+                System.out.printf("[gateway] config audit: review %s (live gateway.json was NOT modified)%n",
+                        audit.preview().toAbsolutePath());
+            }
+            if (!audit.unknown().isEmpty()) {
+                System.err.printf("[gateway] config audit: %d unrecognized settings preserved but ignored: %s%n",
+                        audit.unknown().size(), GatewayConfigMigration.compactKeys(audit.unknown()));
+            }
+            if (audit.organizedPreviewExists() && !GatewayConfigLayout.isGrouped(MAPPER.readTree(path.toFile()))) {
+                System.out.printf("[gateway] config audit: grouped v2 layout available for review: %s "
+                                + "(live gateway.json untouched)%n", audit.organizedPreview().toAbsolutePath());
+            }
+        } catch (Exception e) {
+            // A migration preview is best-effort maintenance. Never refuse to
+            // start a valid server merely because its config directory is read-only.
+            System.err.println("[gateway] config audit skipped (live config unchanged): " + e.getMessage());
+        }
+        // Preserve all flat GatewayConfig fields internally. Grouped JSON v2
+        // is parsed to the same runtime values before Jackson binding.
+        return MAPPER.treeToValue(
+                GatewayConfigLayout.flatten(MAPPER, MAPPER.readTree(path.toFile())),
+                GatewayConfig.class);
     }
 }

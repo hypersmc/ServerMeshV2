@@ -17,6 +17,13 @@ import org.bukkit.event.block.BlockDispenseEvent;
 import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.BlockRedstoneEvent;
+import org.bukkit.event.block.BlockPhysicsEvent;
+import org.bukkit.event.block.BlockMultiPlaceEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
+import org.bukkit.event.block.MoistureChangeEvent;
+import org.bukkit.event.block.SpongeAbsorbEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
@@ -61,11 +68,99 @@ public final class PaperWorldEventListener implements Listener {
         this.chunkToucher = chunkToucher;
     }
 
+    private boolean inConfiguredWorld(org.bukkit.block.Block block) {
+        return block != null && config().worldName.equals(block.getWorld().getName());
+    }
+
+    // Native use-on is intentionally limited to the owning shard. Also enforce
+    // ownership here in case vanilla places a different/multi-block structure
+    // from the actual held stack instead of the gateway's shadow item.
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void guardNativeBlockPlace(BlockPlaceEvent event) {
+        if (!inConfiguredWorld(event.getBlockPlaced())) return;
+        if (!config().ownsBlockStrict(event.getBlockPlaced().getX(), event.getBlockPlaced().getZ())) {
+            event.setCancelled(true);
+            return;
+        }
+        if (event instanceof BlockMultiPlaceEvent multi) {
+            for (var state : multi.getReplacedBlockStates()) {
+                if (!config().ownsBlockStrict(state.getX(), state.getZ())) {
+                    event.setCancelled(true);
+                    return;
+                }
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void guardNativeBlockUse(PlayerInteractEvent event) {
+        var block = event.getClickedBlock();
+        if (inConfiguredWorld(block) && !config().ownsBlockStrict(block.getX(), block.getZ())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPaperBlockUse(PlayerInteractEvent event) {
+        var block = event.getClickedBlock();
+        if (inConfiguredWorld(block)) {
+            liveDeltas.schedulePhysicsNeighborhood(block);
+            if (event.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) {
+                liveDeltas.scheduleLiveBlockEntityDelta(block, "paper-native-use");
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPaperBlockPhysics(BlockPhysicsEvent event) {
+        if (inConfiguredWorld(event.getBlock())) liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPaperMoistureChange(MoistureChangeEvent event) {
+        if (inConfiguredWorld(event.getBlock())) liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPaperSpongeAbsorb(SpongeAbsorbEvent event) {
+        if (!inConfiguredWorld(event.getBlock())) return;
+        liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+        for (var state : event.getBlocks()) liveDeltas.schedulePhysicsNeighborhood(state.getBlock());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPaperPistonExtend(BlockPistonExtendEvent event) {
+        if (!inConfiguredWorld(event.getBlock())) return;
+        liveDeltas.schedulePistonAnimation(event.getBlock(), event.getBlocks(), true);
+        liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+        for (var moved : event.getBlocks()) {
+            liveDeltas.schedulePhysicsNeighborhood(moved);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPaperPistonRetract(BlockPistonRetractEvent event) {
+        if (!inConfiguredWorld(event.getBlock())) return;
+        liveDeltas.schedulePistonAnimation(event.getBlock(), event.getBlocks(), false);
+        liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+        for (var moved : event.getBlocks()) {
+            liveDeltas.schedulePhysicsNeighborhood(moved);
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPaperBlockPlace(BlockPlaceEvent event) {
         markChunkDirty(event.getBlock().getChunk().getX(), event.getBlock().getChunk().getZ());
         liveDeltas.scheduleLiveBlockDelta(event.getBlock(), "paper-block-place");
         liveDeltas.scheduleLiveBlockEntityDelta(event.getBlock(), "paper-block-place");
+        if (inConfiguredWorld(event.getBlock())) {
+            liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+            if (event.getBlock().getBlockData() instanceof org.bukkit.block.data.type.Stairs)
+                liveDeltas.scheduleSettledStairs(event.getBlock());
+            if (event instanceof BlockMultiPlaceEvent multi) {
+                for (var state : multi.getReplacedBlockStates()) liveDeltas.schedulePhysicsNeighborhood(state.getBlock());
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -81,6 +176,11 @@ public final class PaperWorldEventListener implements Listener {
                 event.getBlock().getZ(),
                 "paper-block-break"));
         liveDeltas.scheduleLiveBlockDelta(event.getBlock(), "paper-block-break");
+        if (inConfiguredWorld(event.getBlock())) {
+            liveDeltas.schedulePhysicsNeighborhood(event.getBlock());
+            if (event.getBlock().getBlockData() instanceof org.bukkit.block.data.type.Stairs)
+                liveDeltas.scheduleSettledStairs(event.getBlock());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -154,6 +254,7 @@ public final class PaperWorldEventListener implements Listener {
         if (block == null) {
             return;
         }
+        if (inConfiguredWorld(block)) liveDeltas.schedulePhysicsNeighborhood(block);
         liveDeltas.scheduleCrafterDeltaIfPresent(block, "paper-redstone-crafter-self");
         for (BlockFace face : REDSTONE_NEIGHBOR_FACES) {
             liveDeltas.scheduleCrafterDeltaIfPresent(block.getRelative(face), "paper-redstone-crafter-neighbor");
